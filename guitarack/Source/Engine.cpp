@@ -32,6 +32,78 @@ struct PluginWindow final : public DocumentWindow
 };
 
 //==============================================================================
+void HeldNotes::clear()
+{
+    for (auto& ch : velocity) ch.fill (0);
+    bend.fill (8192);
+    count = 0;
+}
+
+void HeldNotes::update (const MidiMessage& m)
+{
+    const int ch = m.getChannel() - 1;
+
+    if (ch < 0)
+        return;
+
+    if (m.isPitchWheel())
+    {
+        bend[(size_t) ch] = m.getPitchWheelValue();
+    }
+    else if (m.isNoteOnOrOff())
+    {
+        auto& v = velocity[(size_t) ch][(size_t) m.getNoteNumber()];
+        const uint8 now = m.isNoteOn() ? m.getVelocity() : (uint8) 0;
+        count += (now > 0 ? 1 : 0) - (v > 0 ? 1 : 0);
+        v = now;
+    }
+}
+
+void HeldNotes::addNoteOffs (MidiBuffer& dest, int pos)
+{
+    if (count > 0)
+        for (int ch = 0; ch < 16; ++ch)
+            for (int n = 0; n < 128; ++n)
+                if (velocity[(size_t) ch][(size_t) n] > 0)
+                    dest.addEvent (MidiMessage::noteOff (ch + 1, n, (uint8) 0), pos);
+
+    for (auto& ch : velocity) ch.fill (0);
+    count = 0;
+}
+
+void HeldNotes::addNoteOns (MidiBuffer& dest, int pos) const
+{
+    if (count > 0)
+        for (int ch = 0; ch < 16; ++ch)
+            for (int n = 0; n < 128; ++n)
+                if (const auto v = velocity[(size_t) ch][(size_t) n]; v > 0)
+                {
+                    dest.addEvent (MidiMessage::pitchWheel (ch + 1, bend[(size_t) ch]), pos);
+                    dest.addEvent (MidiMessage::noteOn (ch + 1, n, v), pos);
+                }
+}
+
+// Copies events that aren't in `known` (same place, same bytes).
+static void addNewEvents (MidiBuffer& dest, const MidiBuffer& src, const MidiBuffer& known)
+{
+    for (const auto e : src)
+    {
+        bool isKnown = false;
+
+        for (const auto k : known)
+            if (k.samplePosition == e.samplePosition && k.numBytes == e.numBytes
+                 && std::memcmp (k.data, e.data, (size_t) e.numBytes) == 0)
+            {
+                isKnown = true;
+                break;
+            }
+
+        if (! isKnown)
+            dest.addEvent (e.data, e.numBytes, e.samplePosition);
+    }
+}
+
+//==============================================================================
 void Slot::configureLayout()
 {
     auto tryLayout = [this] (const AudioChannelSet& in, const AudioChannelSet& out)
@@ -63,42 +135,120 @@ void Slot::prepare (double sampleRate, int blockSize)
     numOut = plugin->getTotalNumOutputChannels();
     scratch.setSize (jmax (2, numIn, numOut), blockSize);
     wasActive = false;
+
+    isSynth = desc.isInstrument || (plugin->acceptsMidi() && numIn == 0 && numOut > 0);
+    makesMidi = ! isSynth && plugin->producesMidi();
+    lastLevel = level.load();
+    heldIn.clear();
+    heldOut.clear();
 }
 
-void Slot::process (AudioBuffer<float>& stereo, int n, const MidiBuffer& midiIn, MidiBuffer& scratchMidi)
+void Slot::process (AudioBuffer<float>& stereo, int n, MidiBus& bus)
 {
     if (bypassed.load (std::memory_order_relaxed))
     {
+        if (makesMidi)
+            heldOut.addNoteOffs (bus.notes, 0);     // switched off in the middle of a note
+
         wasActive = false;
         return;
     }
 
+    auto& midi = bus.scratch;
+    midi.clear();
+
     if (! wasActive)
     {
         plugin->reset();    // drop stale delay/reverb tails from before it was switched off
+
+        if (isSynth)
+        {
+            heldIn.addNoteOffs (midi, 0);           // notes it never heard the end of
+
+            if (bus.upstream != nullptr)
+            {
+                bus.upstream->addNoteOns (midi, 0); // pick up the note you're playing right now
+
+                for (const auto e : midi)
+                    heldIn.update (e.getMessage());
+            }
+        }
+
         wasActive = true;
+    }
+
+    if (seenPanic != bus.panic)
+    {
+        seenPanic = bus.panic;
+
+        if (isSynth)
+            heldIn.addNoteOffs (midi, 0);
     }
 
     const int ch = jmax (1, numIn, numOut);
     AudioBuffer<float> view (scratch.getArrayOfWritePointers(), ch, n);
     view.clear();
 
-    if (numIn == 1)
+    if (! isSynth)
     {
-        view.copyFrom (0, 0, stereo, 0, 0, n);
-        view.addFrom  (0, 0, stereo, 1, 0, n);
-        view.applyGain (0, 0, n, 0.5f);
-    }
-    else if (numIn >= 2)
-    {
-        view.copyFrom (0, 0, stereo, 0, 0, n);
-        view.copyFrom (1, 0, stereo, 1, 0, n);
+        if (numIn == 1)
+        {
+            view.copyFrom (0, 0, stereo, 0, 0, n);
+            view.addFrom  (0, 0, stereo, 1, 0, n);
+            view.applyGain (0, 0, n, 0.5f);
+        }
+        else if (numIn >= 2)
+        {
+            view.copyFrom (0, 0, stereo, 0, 0, n);
+            view.copyFrom (1, 0, stereo, 1, 0, n);
+        }
     }
 
-    // each plugin gets its own copy (plugins may change or clear the buffer)
-    scratchMidi.clear();
-    scratchMidi.addEvents (midiIn, 0, n, 0);
-    plugin->processBlock (view, scratchMidi);
+    // Each plugin gets its own copy (plugins may change or clear the buffer). Notes made inside the
+    // rack go only to synths and MIDI plugins: an effect waiting for MIDI learn shouldn't learn your solo.
+    midi.addEvents (bus.external, 0, n, 0);
+
+    if (isSynth || makesMidi)
+        midi.addEvents (bus.notes, 0, n, 0);
+
+    if (isSynth)
+        for (const auto e : midi)
+            heldIn.update (e.getMessage());
+
+    plugin->processBlock (view, midi);
+
+    if (isSynth)
+    {
+        const float now = level.load (std::memory_order_relaxed);
+
+        for (int c = 0; c < 2 && numOut > 0; ++c)
+            stereo.addFromWithRamp (c, 0, view.getReadPointer (jmin (c, numOut - 1)), n, lastLevel, now);
+
+        lastLevel = now;
+        return;
+    }
+
+    if (makesMidi)
+    {
+        // keep only what the plugin added, not what it passed through
+        known.clear();
+        known.addEvents (bus.external, 0, n, 0);
+        known.addEvents (bus.notes, 0, n, 0);
+        added.clear();
+        addNewEvents (added, midi, known);
+
+        for (const auto e : added)
+        {
+            const auto m = e.getMessage();
+
+            // we may have ended this note already (preset switch, plugin switched off and on)
+            if (m.isNoteOff() && heldOut.velocity[(size_t) (m.getChannel() - 1)][(size_t) m.getNoteNumber()] == 0)
+                continue;
+
+            heldOut.update (m);
+            bus.notes.addEvent (m, e.samplePosition);
+        }
+    }
 
     if (numOut == 1)
     {
@@ -115,10 +265,17 @@ void Slot::process (AudioBuffer<float>& stereo, int n, const MidiBuffer& midiIn,
 void Chain::prepare (double sr, int bs)       { for (auto& s : slots) s->prepare (sr, bs); }
 void Chain::markStale()                       { for (auto& s : slots) s->wasActive = false; }
 
-void Chain::process (AudioBuffer<float>& stereo, int n, const MidiBuffer& midiIn, MidiBuffer& m)
+void Chain::process (AudioBuffer<float>& stereo, int n, MidiBus& bus)
 {
     for (auto& s : slots)
-        s->process (stereo, n, midiIn, m);
+        s->process (stereo, n, bus);
+}
+
+void Chain::releaseNotes (MidiBuffer& dest, int pos)
+{
+    for (auto& s : slots)
+        if (s->makesMidi)
+            s->heldOut.addNoteOffs (dest, pos);
 }
 
 int Chain::latency() const
@@ -126,7 +283,7 @@ int Chain::latency() const
     int total = 0;
 
     for (auto& s : slots)
-        if (! s->bypassed.load (std::memory_order_relaxed))
+        if (! s->bypassed.load (std::memory_order_relaxed) && ! s->isSynth)     // a synth doesn't delay the guitar
             total += s->plugin->getLatencySamples();
 
     return total;
@@ -178,6 +335,7 @@ String MidiMapping::describe() const
         case inputGain:     t = "Input gain"; break;
         case abMix:         t = "A/B mix"; break;
         case tapTempo:      t = "Tap tempo"; break;
+        case slotLevel:     t = Engine::sectionName (section) + " slot " + String (index + 1) + " synth volume"; break;
         default:            t = "?"; break;
     }
 
@@ -274,6 +432,10 @@ std::unique_ptr<XmlElement> Engine::chainToXml (const Chain& c, const String& ta
     {
         auto* e = xml->createNewChildElement ("Slot");
         e->setAttribute ("bypassed", s->bypassed.load());
+
+        if (s->isSynth)
+            e->setAttribute ("level", (double) s->level.load());
+
         e->addChildElement (s->desc.createXml().release());
 
         MemoryBlock state;
@@ -315,6 +477,7 @@ void Engine::chainFromXml (Chain& c, const XmlElement* xml, StringArray& warning
         }
 
         slot->bypassed = e->getBoolAttribute ("bypassed", false);
+        slot->level = slot->lastLevel = (float) e->getDoubleAttribute ("level", 1.0);
         c.slots.push_back (std::move (slot));
     }
 }
@@ -427,6 +590,7 @@ StringArray Engine::restore (const XmlElement& xml)
 
     {
         const ScopedLock sl (lock);
+        ++panicCount;
         std::swap (inputChain.slots, newInput.slots);
         std::swap (outputChain.slots, newOutput.slots);
         presets.swap (newPresets);
@@ -510,6 +674,7 @@ void Engine::removeSlot (int section, int index)
         if (isPositiveAndBelow (index, (int) c->slots.size()))
         {
             const ScopedLock sl (lock);
+            ++panicCount;       // its notes would never end
             dead = std::move (c->slots[(size_t) index]);
             c->slots.erase (c->slots.begin() + index);
         }
@@ -527,6 +692,7 @@ void Engine::moveSlot (int section, int index, int delta)
         if (isPositiveAndBelow (index, (int) c->slots.size()) && isPositiveAndBelow (other, (int) c->slots.size()))
         {
             const ScopedLock sl (lock);
+            ++panicCount;
             std::swap (c->slots[(size_t) index], c->slots[(size_t) other]);
         }
     }
@@ -600,6 +766,7 @@ void Engine::deletePreset (int index)
 
     {
         const ScopedLock sl (lock);
+        ++panicCount;
         dead = std::move (presets[(size_t) index]);
         presets.erase (presets.begin() + index);
 
@@ -787,6 +954,7 @@ void Engine::applyMapping (const MidiMapping& m, int value)
 
         case MidiMapping::slotBypass:
         case MidiMapping::slotParam:
+        case MidiMapping::slotLevel:
         {
             auto* c = chainFor (m.section, pending);
 
@@ -799,6 +967,10 @@ void Engine::applyMapping (const MidiMapping& m, int value)
             {
                 const bool active = m.followValue ? value > 0 : s.bypassed.load();
                 s.bypassed = ! active;
+            }
+            else if (m.target == MidiMapping::slotLevel)
+            {
+                s.level = norm * norm * 1.5f;       // smooth at the quiet end, toe down = a little boost
             }
             else
             {
@@ -848,9 +1020,11 @@ void Engine::prepare (double sr, int maxBlock)
     blockSize  = jmax (16, maxBlock);
 
     mainBuf.setSize (2, blockSize);
-    forwardMidi.ensureSize (8192);
-    chunkMidi.ensureSize (8192);
-    scratchMidi.ensureSize (8192);
+
+    for (auto* m : { &forwardMidi, &bus.external, &bus.notes, &bus.scratch, &notesBefore, &notesB, &notesFromInput })
+        m->ensureSize (8192);
+
+    inputNotes.clear();
     sideBuf.setSize (2, blockSize);
     mainBuf.clear();
     sideBuf.clear();
@@ -1000,8 +1174,18 @@ void Engine::processMiddle (Preset& p, AudioBuffer<float>& main, int n)
         side.copyFrom (0, 0, main, 0, 0, n);
         side.copyFrom (1, 0, main, 1, 0, n);
 
-        p.a.process (main, n, chunkMidi, scratchMidi);
-        p.b.process (side, n, chunkMidi, scratchMidi);
+        // both chains hear the notes from the input section; whatever either adds goes on to the output
+        notesBefore.clear();
+        notesBefore.addEvents (bus.notes, 0, n, 0);
+        p.a.process (main, n, bus);
+
+        std::swap (bus.notes, notesB);              // notesB = input + A
+        bus.notes.clear();
+        bus.notes.addEvents (notesBefore, 0, n, 0);
+        p.b.process (side, n, bus);
+
+        std::swap (bus.notes, notesB);              // notes = input + A, notesB = input + B
+        addNewEvents (bus.notes, notesB, notesBefore);
 
         // keep both chains time-aligned so they don't comb-filter
         const int la = p.a.latency(), lb = p.b.latency();
@@ -1022,7 +1206,7 @@ void Engine::processMiddle (Preset& p, AudioBuffer<float>& main, int n)
     }
     else
     {
-        ((mode == modeAB && activeB) ? p.b : p.a).process (main, n, chunkMidi, scratchMidi);
+        ((mode == modeAB && activeB) ? p.b : p.a).process (main, n, bus);
     }
 }
 
@@ -1031,8 +1215,17 @@ void Engine::processChunk (const float* const* in, int numIn, float* const* out,
     AudioBuffer<float> main (mainBuf.getArrayOfWritePointers(), 2, n);
 
     // the MIDI for this chunk, timed from its start
-    chunkMidi.clear();
-    chunkMidi.addEvents (forwardMidi, offset, n, -offset);
+    bus.external.clear();
+    bus.external.addEvents (forwardMidi, offset, n, -offset);
+    bus.notes.clear();
+    bus.upstream = nullptr;
+    bus.panic = panicCount.load();
+
+    if (seenPanic != bus.panic)
+    {
+        seenPanic = bus.panic;
+        inputNotes.clear();
+    }
 
     // ---- input -------------------------------------------------------------
     if (numIn <= 0 || in[0] == nullptr)
@@ -1052,7 +1245,13 @@ void Engine::processChunk (const float* const* in, int numIn, float* const* out,
     inLevel = jmax (inLevel.load(), main.getMagnitude (0, n));
 
     // ---- section 1: always-on input chain ------------------------------------
-    inputChain.process (main, n, chunkMidi, scratchMidi);
+    inputChain.process (main, n, bus);
+
+    // From here on, a synth that's switched on in the middle of a note joins in.
+    // (inputNotes is brought up to date after the chains: they get this block's notes from the bus.)
+    notesFromInput.clear();
+    notesFromInput.addEvents (bus.notes, 0, n, 0);
+    bus.upstream = &inputNotes;
 
     // ---- section 2: switchable presets ----------------------------------------
     const int numPresets = (int) presets.size();
@@ -1077,6 +1276,10 @@ void Engine::processChunk (const float* const* in, int numIn, float* const* out,
         // fade this block out, switch, fade the next one in => no click
         main.applyGainRamp (0, n, 1.0f, 0.0f);
 
+        // notes started inside the old preset end here, for any synth in the output section
+        preset.a.releaseNotes (bus.notes, n - 1);
+        preset.b.releaseNotes (bus.notes, n - 1);
+
         auto& next = *presets[(size_t) pend];
         currentPreset = pend;
         activeB = next.bActive.load();
@@ -1086,8 +1289,18 @@ void Engine::processChunk (const float* const* in, int numIn, float* const* out,
         ++changeCounter;
     }
 
+    if (const int mode = preset.mode.load(); mode != lastChainMode)
+    {
+        lastChainMode = mode;                       // chain B may have just stopped running
+        preset.a.releaseNotes (bus.notes, n - 1);
+        preset.b.releaseNotes (bus.notes, n - 1);
+    }
+
     // ---- section 3: always-on output chain --------------------------------------
-    outputChain.process (main, n, chunkMidi, scratchMidi);
+    outputChain.process (main, n, bus);
+
+    for (const auto e : notesFromInput)
+        inputNotes.update (e.getMessage());
 
     const float master = Decibels::decibelsToGain (masterDb.load(), -60.0f);
     main.applyGainRamp (0, n, lastMaster, master);

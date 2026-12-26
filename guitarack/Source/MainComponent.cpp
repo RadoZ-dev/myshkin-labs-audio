@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include <map>
 
 namespace rack
 {
@@ -21,6 +22,27 @@ struct ChainView::Row final : public Component
 
         menu.onClick = [this] { showMenu(); };
         addAndMakeVisible (menu);
+
+        if (slot.isSynth)
+        {
+            power.setTooltip ("Synth on / off");
+            level.setSliderStyle (Slider::LinearBar);
+            level.setTextBoxIsEditable (false);
+            level.setColour (Slider::trackColourId, brand::colours::amber);
+            level.setRange (0.0, 1.5, 0.01);
+            level.setSkewFactorFromMidPoint (0.5);
+            level.setDoubleClickReturnValue (true, 1.0);
+            level.textFromValueFunction = [] (double v) { return v < 0.005 ? String ("off") : String (Decibels::gainToDecibels (v), 0) + " dB"; };
+            level.setTooltip ("Synth volume (the synth is added to your guitar)");
+            level.setValue (slot.level.load(), dontSendNotification);
+            level.updateText();
+            level.onValueChange = [this] { slot.level = (float) level.getValue(); };
+            addAndMakeVisible (level);
+        }
+        else if (slot.makesMidi)
+        {
+            name.setTooltip ("Open the plugin window.  This plugin plays the synths that come after it");
+        }
     }
 
     void resized() override
@@ -28,6 +50,10 @@ struct ChainView::Row final : public Component
         auto r = getLocalBounds().reduced (0, 2);
         power.setBounds (r.removeFromLeft (30));
         menu.setBounds (r.removeFromRight (34));
+
+        if (slot.isSynth)
+            level.setBounds (r.removeFromRight (62).reduced (2, 1));
+
         name.setBounds (r.reduced (3, 0));
     }
 
@@ -44,6 +70,9 @@ struct ChainView::Row final : public Component
         for (int i = 0; i < jmin (ps.size(), 400); ++i)
             if (ps.getUnchecked (i)->isAutomatable())
                 params.addItem (1000 + i, ps.getUnchecked (i)->getName (48));
+
+        if (slot.isSynth)
+            m.addItem (6, "MIDI learn: synth volume (expression pedal)");
 
         m.addSubMenu ("MIDI learn: parameter (expression pedal)", params, params.getNumItems() > 0);
         m.addSeparator();
@@ -64,6 +93,7 @@ struct ChainView::Row final : public Component
     Slot& slot;
     ToggleButton power;
     TextButton name, menu { "..." };
+    Slider level;
 };
 
 ChainView::ChainView (Engine& e, int sec, std::function<void (const String&)> statusFn)
@@ -135,18 +165,25 @@ void ChainView::refresh()
     }
 
     for (auto* row : rows)
+    {
         row->power.setToggleState (! row->slot.bypassed.load(), dontSendNotification);
+
+        if (row->slot.isSynth && ! row->level.isMouseButtonDown())
+            row->level.setValue (row->slot.level.load(), dontSendNotification);     // a pedal may have moved it
+    }
 }
 
 void ChainView::showAddMenu()
 {
-    Array<PluginDescription> types;
+    Array<PluginDescription> types, synths;
 
     for (auto& t : engine.knownPlugins.getTypes())
-        if (! t.isInstrument && t.name != brand::productName)     // never host ourselves
+        if (t.isInstrument)
+            synths.add (t);
+        else if (t.name != brand::productName)     // never host ourselves
             types.add (t);
 
-    if (types.isEmpty())
+    if (types.isEmpty() && synths.isEmpty())
     {
         setStatus ("No plugins found yet - open \"Plugins\" and run a scan first.");
         return;
@@ -155,19 +192,36 @@ void ChainView::showAddMenu()
     PopupMenu m;
     KnownPluginList::addToMenu (m, types, KnownPluginList::sortByManufacturer);
 
+    // synths: grouped by manufacturer, item id = 1 + index
+    std::map<String, PopupMenu> makers;
+
+    for (int i = 0; i < synths.size(); ++i)
+        makers[synths[i].manufacturerName].addItem (1 + i, synths[i].name);
+
+    PopupMenu synthMenu;
+
+    for (auto& [maker, sub] : makers)
+        synthMenu.addSubMenu (maker.isEmpty() ? String ("Other") : maker, sub);
+
+    m.addSeparator();
+    m.addSubMenu ("Synths (played by The Double or a MIDI keyboard)", synthMenu, ! synths.isEmpty());
+
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (&addButton),
-                     [safe = Component::SafePointer<ChainView> (this), types] (int result)
+                     [safe = Component::SafePointer<ChainView> (this), types, synths] (int result)
                      {
                          if (safe == nullptr || result == 0)
                              return;
 
-                         const int i = KnownPluginList::getIndexChosenByMenu (types, result);
+                         const bool isSynth = result <= synths.size();
+                         const auto& list = isSynth ? synths : types;
+                         const int i = isSynth ? result - 1 : KnownPluginList::getIndexChosenByMenu (types, result);
 
-                         if (! isPositiveAndBelow (i, types.size()))
+                         if (! isPositiveAndBelow (i, list.size()))
                              return;
 
-                         const auto error = safe->engine.addPlugin (safe->section, types.getReference (i));
-                         safe->setStatus (error.isEmpty() ? "Added " + types.getReference (i).name : "Could not load plugin: " + error);
+                         const auto& chosen = list.getReference (i);
+                         const auto error = safe->engine.addPlugin (safe->section, chosen);
+                         safe->setStatus (error.isEmpty() ? "Added " + chosen.name : "Could not load plugin: " + error);
                          safe->refresh();
                      });
 }
@@ -188,6 +242,12 @@ void ChainView::handleMenu (int index, Slot* slot, int result)
     else if (result == 3)   engine.moveSlot (section, index, -1);
     else if (result == 4)   engine.moveSlot (section, index, 1);
     else if (result == 5)   engine.removeSlot (section, index);
+    else if (result == 6)
+    {
+        m.target = MidiMapping::slotLevel;
+        engine.beginLearn (m);
+        setStatus (learnPrompt);
+    }
     else if (result == 2)
     {
         m.target = MidiMapping::slotBypass;

@@ -8,6 +8,7 @@ include(cmake/MyshkinDependencies.cmake)
 add_subdirectory(guitarack)
 add_subdirectory(starlooper)
 add_subdirectory(white-nights)
+add_subdirectory(the-double)
 
 if(MYSHKIN_BUILD_TESTS)
     enable_testing()

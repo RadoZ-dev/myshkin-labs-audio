@@ -63,7 +63,7 @@ The scanned plugin list is shared by the app and every plugin instance
 
 - VST3 only, as plugin and as host. GuitaRack won't list itself in the Add menu.
 - Delay/reverb tails in the middle section stop on a preset switch; put them in Output.
-- No snapshots, sequencers or looper yet – see the roadmap.
+- No snapshots or sequencers yet – see the roadmap. (For looping, put StarLooper in Output.)
 
 ## Licences
 
@@ -73,3 +73,13 @@ app/plugin means following those licences. Myshkin2 font and artwork © Myshkin 
 ## MIDI to hosted plugins (0.2.1)
 
 GuitaRack passes every MIDI message it doesn't use itself on to the plugins it hosts (with sample-accurate timing), so plugins with their own MIDI learn (StarLooper, White Nights) work inside it. GuitaRack keeps: Program Changes that match one of its presets, and CCs mapped in its MIDI map. Everything else — other CCs, notes, PCs above your preset count — goes to the plugins.
+
+## Synths (0.3.0)
+
+**+ Add plugin › Synths** adds an instrument to any section. Its sound is mixed with whatever is already in the chain, and the slot gets a volume slider (slot `...` > *MIDI learn: synth volume* puts it on a pedal).
+
+Synths are played by:
+- **The Double** (guitar to MIDI), or any plugin that makes MIDI, placed **before** the synth. Its notes go only to synths, so your playing can't trigger an effect's MIDI learn.
+- A **MIDI keyboard** connected to GuitaRack.
+
+Preset switches, slot on/off and removing plugins always end their notes. A synth that's switched on in the middle of a note made in the Input section joins in.

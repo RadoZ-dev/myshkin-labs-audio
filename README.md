@@ -7,6 +7,7 @@ Guitar plugins and live tools by **Myshkin Labs** ([myshkinlabs.dev](https://www
 | [**GuitaRack**](guitarack/) | Live guitar rig host: always-on input chain, switchable presets (single / parallel / A-B chains), always-on output chain. MP-100 / MIDI footswitch control, tempo sync (DAW, Ableton Link, tap). | VST3 + standalone |
 | [**StarLooper**](starlooper/) | Three-track RC-600-style looper: parallel / serial / chain playback, reverse, one-shot, quantize, presets, hold-to-clear, MIDI learn. | VST3 + standalone |
 | [**White Nights**](white-nights/) | Superego-style spectral freeze: latch / momentary / auto, true partial gliss, layers, pitch, octaves, MIDI + expression-pedal learn. | VST3 + standalone |
+| [**The Double**](the-double/) | Single-note guitar to MIDI: play any synth from your guitar, with bends and hammer-ons. Works inside GuitaRack. | VST3 + standalone |
 
 Each folder has its own README with the details.
 
@@ -42,7 +43,8 @@ shared/branding/  Myshkin Labs look: font, artwork, colours, LookAndFeel
 guitarack/        GuitaRack source, icon, README
 starlooper/       StarLooper source, icon, README
 white-nights/     White Nights source, icon, README
-tests/            test programs for all three
+the-double/       The Double source, icon, README
+tests/            test programs for all of them
 ```
 
 ## Licence

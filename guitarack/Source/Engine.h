@@ -11,6 +11,30 @@ enum SectionId { secInput = 0, secMidA = 1, secMidB = 2, secOutput = 3 };
 enum ChainMode { modeSingle = 0, modeParallel = 1, modeAB = 2 };
 
 //==============================================================================
+// Which notes are on, so none is ever left hanging when a plugin is switched off or away.
+struct HeldNotes
+{
+    std::array<std::array<uint8, 128>, 16> velocity {};     // 0 = off
+    std::array<int, 16> bend;
+    int count = 0;
+
+    HeldNotes()  { clear(); }
+    void clear();
+    void update (const MidiMessage&);
+    void addNoteOffs (MidiBuffer& dest, int pos);           // ...and forgets them
+    void addNoteOns  (MidiBuffer& dest, int pos) const;     // with their pitch bend
+};
+
+// MIDI on its way through the chains, for one block.
+struct MidiBus
+{
+    MidiBuffer external;        // footswitches, keyboard: every plugin gets it
+    MidiBuffer notes;           // made by plugins (guitar-to-MIDI): goes to the synths after them
+    MidiBuffer scratch;
+    const HeldNotes* upstream = nullptr;    // notes already sounding when a synth is switched on
+    uint32 panic = 0;           // changes => synths let go of everything
+};
+
 struct Slot
 {
     std::unique_ptr<AudioPluginInstance> plugin;
@@ -21,11 +45,19 @@ struct Slot
     AudioBuffer<float> scratch;
     bool wasActive = false;                     // audio thread only
 
+    bool isSynth = false;                       // adds its sound to the guitar instead of replacing it
+    bool makesMidi = false;                     // e.g. The Double
+    std::atomic<float> level { 1.0f };          // synths: volume
+    float lastLevel = 1.0f;
+    HeldNotes heldIn, heldOut;
+    MidiBuffer known, added;                    // working space
+    uint32 seenPanic = 0;
+
     std::unique_ptr<DocumentWindow> window;     // declared after plugin => destroyed first
 
     void configureLayout();
     void prepare (double sampleRate, int blockSize);
-    void process (AudioBuffer<float>& stereo, int numSamples, const MidiBuffer& midiIn, MidiBuffer& scratchMidi);
+    void process (AudioBuffer<float>& stereo, int numSamples, MidiBus&);
 };
 
 struct Chain
@@ -33,7 +65,8 @@ struct Chain
     std::vector<std::unique_ptr<Slot>> slots;
 
     void prepare (double sampleRate, int blockSize);
-    void process (AudioBuffer<float>& stereo, int numSamples, const MidiBuffer& midiIn, MidiBuffer& scratchMidi);
+    void process (AudioBuffer<float>& stereo, int numSamples, MidiBus&);
+    void releaseNotes (MidiBuffer& dest, int pos);      // note-offs for what its MIDI makers left on
     int  latency() const;
     void markStale();                           // plugins get reset() before next use
 };
@@ -54,7 +87,8 @@ struct MidiMapping
     {
         presetSelect = 0, presetNext, presetPrev, toggleAB,
         slotBypass, slotParam, masterVolume, inputGain, abMix,
-        tapTempo        // keep new targets at the end: saved sessions store the number
+        tapTempo,
+        slotLevel       // synth volume. Keep new targets at the end: saved sessions store the number
     };
 
     bool isSwitch() const   { return target <= slotBypass || target == tapTempo; }
@@ -240,8 +274,13 @@ private:
 
     // audio-thread state
     AudioBuffer<float> mainBuf, sideBuf;
-    MidiBuffer scratchMidi;
-    MidiBuffer forwardMidi, chunkMidi;          // MIDI GuitaRack doesn't use goes on to the hosted plugins
+    MidiBuffer forwardMidi;                     // MIDI GuitaRack doesn't use goes on to the hosted plugins
+    MidiBus bus;
+    MidiBuffer notesFromInput, notesBefore, notesB;             // parallel chains: both start from the same notes
+    HeldNotes inputNotes;                       // made in the input section and still sounding
+    std::atomic<uint32> panicCount { 0 };
+    uint32 seenPanic = 0;
+    int lastChainMode = modeSingle;
     StereoDelay delayA, delayB;
     float lastInGain = 1.0f, lastMaster = 1.0f, lastGA = 1.0f, lastGB = 1.0f;
     bool  activeB = false, fadeInNext = false;

@@ -5,6 +5,7 @@
 #include "Engine.h"
 #include "MainComponent.h"
 #undef private
+#include "../the-double/pluck.h"
 using namespace juce; using namespace rack;
 
 struct GainPlug : AudioPluginInstance {
@@ -31,6 +32,26 @@ struct GainPlug : AudioPluginInstance {
     void getStateInformation (MemoryBlock&) override {} void setStateInformation (const void*, int) override {}
     void fillInPluginDescription (PluginDescription& d) const override { d.name = nm; }
     bool isBusesLayoutSupported (const BusesLayout&) const override { return true; }
+};
+
+// A minimal synth: outputs a constant 1.0 while any note is on, so hanging notes are easy to see.
+struct SynthPlug : AudioPluginInstance {
+    int down = 0, ons = 0, lastNote = -1, lastBend = 8192; bool gotFootswitch = false;
+    SynthPlug() : AudioPluginInstance (BusesProperties().withOutput ("out", AudioChannelSet::stereo())) {}
+    const String getName() const override { return "Synth"; }
+    void prepareToPlay (double, int) override {} void releaseResources() override {}
+    void processBlock (AudioBuffer<float>& b, MidiBuffer& mb) override {
+        for (const auto e : mb) { auto m = e.getMessage(); if (m.isNoteOn()) { ++down; ++ons; lastNote = m.getNoteNumber(); } else if (m.isNoteOff()) --down;
+            else if (m.isPitchWheel()) lastBend = m.getPitchWheelValue(); }
+        for (int c = 0; c < b.getNumChannels(); ++c) FloatVectorOperations::fill (b.getWritePointer (c), down > 0 ? 1.0f : 0.0f, b.getNumSamples()); }
+    double getTailLengthSeconds() const override { return 0; }
+    bool acceptsMidi() const override { return true; } bool producesMidi() const override { return false; }
+    AudioProcessorEditor* createEditor() override { return nullptr; } bool hasEditor() const override { return false; }
+    int getNumPrograms() override { return 1; } int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {} const String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const String&) override {}
+    void getStateInformation (MemoryBlock&) override {} void setStateInformation (const void*, int) override {}
+    void fillInPluginDescription (PluginDescription& d) const override { d.name = "Synth"; d.isInstrument = true; }
 };
 
 struct FakeHost : AudioPlayHead {
@@ -197,6 +218,74 @@ int main()
             CHECK (peak > 1.0f);
             std::cout << "StarLooper inside GuitaRack: silent before " << silentBefore << ", loop playing back at peak " << peak << "\n";
         }
+    }
+    // ---- the real The Double VST3 turns guitar into notes for synths further down the chain ----
+    {
+        Engine g; g.prepare (48000.0, 64);
+        VST3PluginFormat fmt; OwnedArray<PluginDescription> found; fmt.findAllTypesForFile (found, THEDOUBLE_VST3);
+        CHECK (found.size() == 1 && ! found[0]->isInstrument);
+        String err;
+        auto addDouble = [&] (Chain& c) { auto s = std::make_unique<Slot>(); s->plugin = fmt.createInstanceFromDescription (*found[0], 48000.0, 64, err); CHECK (s->plugin != nullptr);
+            s->desc = *found[0]; s->configureLayout(); s->prepare (48000.0, 64);
+            for (auto* q : s->plugin->getParameters()) if (q->getName (64) == "Guitar") q->setValueNotifyingHost (0.0f);      // synths only
+            auto* r = s.get(); c.slots.push_back (std::move (s)); return r; };
+        auto addSynth = [&] (Chain& c) { auto s = std::make_unique<Slot>(); auto* p = new SynthPlug(); s->plugin.reset (p); s->desc.isInstrument = true; s->prepare (48000.0, 64); c.slots.push_back (std::move (s)); return p; };
+        auto addFx = [&] (Chain& c) { auto s = std::make_unique<Slot>(); auto* p = new GainPlug (1.0f); s->plugin.reset (p); s->prepare (48000.0, 64); c.slots.push_back (std::move (s)); return p; };
+
+        auto* conv = addDouble (g.inputChain);
+        CHECK (conv->makesMidi && ! conv->isSynth);
+        auto* fx = addFx (g.inputChain);
+        g.addPreset ("Two"); g.addPreset ("No synth");
+        auto* s1 = addSynth (g.presets[0]->a); auto* s2 = addSynth (g.presets[1]->a);
+        CHECK (g.presets[0]->a.slots[0]->isSynth);
+        auto* sOut = addSynth (g.outputChain);
+        g.selectPreset (0);
+
+        AudioBuffer<float> b (2, 200); MidiBuffer m; float last = 0;
+        auto play = [&] (const std::vector<float>& x) { for (size_t i = 0; i + 200 <= x.size(); i += 200) { b.clear(); b.copyFrom (0, 0, x.data() + i, 200); g.process (b, 1, 2, m, nullptr); m.clear(); } last = b.getSample (0, 199); };
+        auto rest = [&] (double s) { play (std::vector<float> ((size_t) (s * 48000))); };
+
+        play (pluck (52, 0.3));
+        CHECK (s1->down == 1 && s1->lastNote == 52 && sOut->down == 1);        // preset synth and output synth both play
+        CHECK (s2->ons == 0 && fx->got.empty());                               // other presets silent; effects don't see the notes
+        CHECK (near (last, 2.0f));                                             // two synths added together
+        g.presets[0]->a.slots[0]->level = 0.5f; play (pluck (52, 0.05)); CHECK (near (last, 1.5f)); g.presets[0]->a.slots[0]->level = 1.0f;
+        rest (0.3); CHECK (s1->down == 0 && sOut->down == 0 && near (last, 0.0f));
+
+        {
+            SharedResourcePointer<brand::LookAndFeel> look; MainComponent ui (g); ui.setLookAndFeel (&look.get()); ui.setSize (1240, 600); ui.timerCallback();
+            auto img = ui.createComponentSnapshot (ui.getLocalBounds(), true, 1.0f);
+            ui.setLookAndFeel (nullptr);
+            const auto f = File::getSpecialLocation (File::tempDirectory).getChildFile ("guitarack-synth.png"); f.deleteFile(); FileOutputStream os (f); PNGImageFormat().writeImageToStream (img, os);
+        }
+
+        // change preset in the middle of a note: the new synth joins in, nothing hangs
+        play (pluck (55, 0.3)); const int onsOut = sOut->ons; g.selectPreset (1);
+        { auto x = pluck (55, 0.9); play ({ x.begin() + 14400, x.begin() + 24000 }); }
+        CHECK (s2->down == 1 && s2->lastNote == 55 && sOut->down == 1 && sOut->ons - onsOut <= 1);
+        rest (0.4); CHECK (s2->down == 0 && sOut->down == 0);
+        g.selectPreset (0); rest (0.1); CHECK (s1->down == 0);                 // the old one was told to let go
+        play (pluck (57, 0.3)); CHECK (s1->down == 1); rest (0.3); CHECK (s1->down == 0);
+
+        // bends arrive too (VST3 out of the converter, through the rack)
+        { auto x = pluck (59, 1.2); std::vector<float> y; double pos = 0; for (int i = 0; i < 40000; ++i) { const int k = (int) pos; y.push_back (x[(size_t) k] + (float) (pos - k) * (x[(size_t) k + 1] - x[(size_t) k])); pos += std::pow (2.0, jlimit (0.0, 1.0, (i - 16000) / 9000.0) / 12.0); }
+          play (y); CHECK (std::abs (s1->lastBend - 12288) < 400); std::cout << "one-semitone bend at the synth: " << s1->lastBend << " (12288 = exactly)\n"; rest (0.3); }
+
+        // converter switched off / removed in the middle of a note
+        play (pluck (52, 0.3)); CHECK (s1->down == 1); conv->bypassed = true; rest (0.05); CHECK (s1->down == 0 && sOut->down == 0); conv->bypassed = false;
+        rest (0.2); play (pluck (52, 0.3)); CHECK (s1->down == 1);
+        auto xml = g.toXml(); CHECK (xml->toString().contains ("level="));
+        g.removeSlot (secInput, 0); rest (0.05); CHECK (s1->down == 0 && sOut->down == 0);
+
+        // converter inside a preset, synth in the output section: switching away ends the note
+        g.outputChain.slots.clear(); auto* so = addSynth (g.outputChain); addDouble (g.presets[2]->a);
+        g.selectPreset (2); rest (0.1); play (pluck (52, 0.3)); CHECK (so->down == 1);
+        g.selectPreset (0); rest (0.1); CHECK (so->down == 0);
+
+        // parallel chains: converter in A feeds the output synth once, B hears the input section's notes only
+        g.presets[2]->mode = modeParallel; auto* sb = addSynth (g.presets[2]->b); g.selectPreset (2); rest (0.1); const int before = so->ons;
+        play (pluck (52, 0.3)); CHECK (so->ons == before + 1 && sb->ons == 0); rest (0.4); CHECK (so->down == 0);
+        std::cout << "guitar -> The Double -> synths inside GuitaRack checked\n";
     }
     std::cout << (fails == 0 ? "ALL PASSED\n" : "FAILURES\n");
     return fails;

@@ -21,13 +21,13 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory dist | Out-Null
-          foreach ($p in @(@("guitarack","GuitaRack"), @("starlooper","StarLooper"), @("white-nights","WhiteNights"))) {
+          foreach ($p in @(@("guitarack","GuitaRack"), @("starlooper","StarLooper"), @("white-nights","WhiteNights"), @("the-double","TheDouble"))) {
             $art = "build/$($p[0])/$($p[1])_artefacts/Release"
             Copy-Item -Recurse "$art/VST3/$($p[1]).vst3" "dist/"
             Copy-Item "$art/Standalone/$($p[1]).exe" "dist/"
           }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: myshkin-labs-windows
           path: dist/
@@ -53,7 +53,7 @@ jobs:
       - name: Test
         run: xvfb-run -a ctest --test-dir build --output-on-failure
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: myshkin-labs-linux-vst3
           path: build/*/*_artefacts/Release/VST3/

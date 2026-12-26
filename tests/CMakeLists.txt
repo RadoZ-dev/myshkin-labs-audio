@@ -8,9 +8,10 @@ juce_add_console_app(RackTest VERSION 1.0.0)
 target_sources(RackTest PRIVATE guitarack/rack_test.cpp ${ROOT}/guitarack/Source/Engine.cpp ${ROOT}/guitarack/Source/MainComponent.cpp)
 target_include_directories(RackTest PRIVATE ${ROOT}/guitarack/Source)
 target_compile_definitions(RackTest PRIVATE ${TEST_DEFS} JUCE_PLUGINHOST_VST3=1
-    STARLOOPER_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:StarLooper_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
+    STARLOOPER_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:StarLooper_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>"
+    THEDOUBLE_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:TheDouble_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
 target_link_libraries(RackTest PRIVATE juce::juce_audio_utils LinkSession MyshkinBrand)
-add_dependencies(RackTest StarLooper_VST3)
+add_dependencies(RackTest StarLooper_VST3 TheDouble_VST3)
 add_test(NAME guitarack COMMAND RackTest)
 
 # StarLooper: engine (lengths, overdub, undo, reverse, serial/chain, quantize) + plugin (footswitches, presets, hold to clear)
@@ -37,3 +38,12 @@ target_include_directories(FreezePluginTest PRIVATE ${ROOT}/white-nights/Source)
 target_compile_definitions(FreezePluginTest PRIVATE ${TEST_DEFS})
 target_link_libraries(FreezePluginTest PRIVATE juce::juce_audio_utils juce::juce_dsp MyshkinBrand)
 add_test(NAME white-nights-plugin COMMAND FreezePluginTest)
+
+# The Double: tracking (every fret, three sample rates), velocity, hold, footswitches, presets
+juce_add_console_app(DoubleTest VERSION 1.0.0)
+target_sources(DoubleTest PRIVATE the-double/double_test.cpp ${ROOT}/the-double/Source/TrackEngine.cpp
+    ${ROOT}/the-double/Source/PresetManager.cpp ${ROOT}/the-double/Source/PluginProcessor.cpp ${ROOT}/the-double/Source/PluginEditor.cpp)
+target_include_directories(DoubleTest PRIVATE ${ROOT}/the-double/Source)
+target_compile_definitions(DoubleTest PRIVATE ${TEST_DEFS})
+target_link_libraries(DoubleTest PRIVATE juce::juce_audio_utils MyshkinBrand)
+add_test(NAME the-double COMMAND DoubleTest)
