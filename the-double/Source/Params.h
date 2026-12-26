@@ -71,13 +71,13 @@ inline AudioProcessorValueTreeState::ParameterLayout createLayout()
     choice (id::bendRange, "Bend range", ranges, 1);
 
     toggle (id::legato, "Legato", true);
-    number (id::gate, "Gate", { -70.0f, -15.0f, 0.5f }, -45.0f, [] (float x, int) { return String (x, 0) + " dB"; });
+    number (id::gate, "Gate", { -70.0f, -15.0f, 0.5f }, -45.0f, [] (float x, int) { return String (roundToInt (x)) + " dB"; });
     number (id::pick, "Pick sensitivity", { 0.0f, 1.0f, 0.01f }, 0.5f, pct);
     number (id::velSens, "Velocity", { 0.0f, 1.0f, 0.01f }, 0.7f, [] (float x, int) { return x < 0.005f ? String ("fixed") : String (roundToInt (x * 100.0f)) + "%"; });
     whole (id::transpose, "Transpose", -24, 24, 0, [] (int x, int) { return (x > 0 ? "+" : "") + String (x) + " st"; });
     whole (id::lowest, "Lowest note", 28, 52, 38, [] (int x, int) { return MidiMessage::getMidiNoteName (x, true, true, 4); });
     whole (id::channel, "MIDI channel", 1, 16, 1, [] (int x, int) { return String (x); });
-    number (id::tuning, "Tuning", { 425.0f, 455.0f, 0.5f }, 440.0f, [] (float x, int) { return "A=" + String (x, x == std::round (x) ? 0 : 1); });
+    number (id::tuning, "Tuning", { 425.0f, 455.0f, 0.5f }, 440.0f, [] (float x, int) { return "A=" + (std::abs (x - std::round (x)) < 0.01f ? String (roundToInt (x)) : String (x, 1)); });
     choice (id::dynamics, "Send level as", { "Off", "Expression (CC 11)", "Mod wheel (CC 1)", "Brightness (CC 74)", "Aftertouch" }, dynOff);
     number (id::dry, "Guitar", { 0.0f, 1.5f, 0.01f }, 1.0f, pct);
     number (id::preview, "Test synth", { 0.0f, 1.0f, 0.01f }, 0.0f, [] (float x, int) { return x < 0.005f ? String ("off") : String (roundToInt (x * 100.0f)) + "%"; });

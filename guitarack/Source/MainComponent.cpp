@@ -32,7 +32,7 @@ struct ChainView::Row final : public Component
             level.setRange (0.0, 1.5, 0.01);
             level.setSkewFactorFromMidPoint (0.5);
             level.setDoubleClickReturnValue (true, 1.0);
-            level.textFromValueFunction = [] (double v) { return v < 0.005 ? String ("off") : String (Decibels::gainToDecibels (v), 0) + " dB"; };
+            level.textFromValueFunction = [] (double v) { return v < 0.005 ? String ("off") : String (roundToInt (Decibels::gainToDecibels (v))) + " dB"; };
             level.setTooltip ("Synth volume (the synth is added to your guitar)");
             level.setValue (slot.level.load(), dontSendNotification);
             level.updateText();

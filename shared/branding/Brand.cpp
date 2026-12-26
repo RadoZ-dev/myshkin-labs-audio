@@ -31,6 +31,16 @@ static Image load (const void* data, int size)
 
 Image catImage()      { return load (BinaryData::cat_png, BinaryData::cat_pngSize); }
 Image houseImage()    { return load (BinaryData::house_png, BinaryData::house_pngSize); }
+Image cloudImage (int which)
+{
+    switch (which)
+    {
+        case 0:  return load (BinaryData::cloud1_png, BinaryData::cloud1_pngSize);
+        case 1:  return load (BinaryData::cloud2_png, BinaryData::cloud2_pngSize);
+        default: return load (BinaryData::cloud3_png, BinaryData::cloud3_pngSize);
+    }
+}
+
 Image borderImage()   { return load (BinaryData::border_png, BinaryData::border_pngSize); }
 
 Image starImage (int which)

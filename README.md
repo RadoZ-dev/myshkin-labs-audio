@@ -8,6 +8,8 @@ Guitar plugins and live tools by **Myshkin Labs** ([myshkinlabs.dev](https://www
 | [**StarLooper**](starlooper/) | Three-track RC-600-style looper: parallel / serial / chain playback, reverse, one-shot, quantize, presets, hold-to-clear, MIDI learn. | VST3 + standalone |
 | [**White Nights**](white-nights/) | Superego-style spectral freeze: latch / momentary / auto, true partial gliss, layers, pitch, octaves, MIDI + expression-pedal learn. | VST3 + standalone |
 | [**The Double**](the-double/) | Single-note guitar to MIDI: play any synth from your guitar, with bends and hammer-ons. Works inside GuitaRack. | VST3 + standalone |
+| [**Demons**](demons/) | Ring modulator and frequency shifter whose tone can follow your notes or be tuned to one. | VST3 + standalone |
+| [**Underground**](underground/) | Micro-loop and grain engine: nine ways of replaying what you just played, in time. | VST3 + standalone |
 
 Each folder has its own README with the details.
 
@@ -40,10 +42,14 @@ Linux needs the usual JUCE packages (ALSA, FreeType, fontconfig, X11 headers; se
 ```
 cmake/            shared setup: JUCE, Ableton Link, branding
 shared/branding/  Myshkin Labs look: font, artwork, colours, LookAndFeel
+shared/plugin/    parameters, presets, MIDI learn and editor shared by the newer effects
+shared/tracking/  single-note pitch tracking (The Double, Demons)
 guitarack/        GuitaRack source, icon, README
 starlooper/       StarLooper source, icon, README
 white-nights/     White Nights source, icon, README
 the-double/       The Double source, icon, README
+demons/           Demons source, icon, README
+underground/      Underground source, icon, README
 tests/            test programs for all of them
 ```
 

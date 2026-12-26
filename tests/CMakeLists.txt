@@ -41,9 +41,22 @@ add_test(NAME white-nights-plugin COMMAND FreezePluginTest)
 
 # The Double: tracking (every fret, three sample rates), velocity, hold, footswitches, presets
 juce_add_console_app(DoubleTest VERSION 1.0.0)
-target_sources(DoubleTest PRIVATE the-double/double_test.cpp ${ROOT}/the-double/Source/TrackEngine.cpp
+target_sources(DoubleTest PRIVATE the-double/double_test.cpp ${ROOT}/shared/tracking/TrackEngine.cpp
     ${ROOT}/the-double/Source/PresetManager.cpp ${ROOT}/the-double/Source/PluginProcessor.cpp ${ROOT}/the-double/Source/PluginEditor.cpp)
-target_include_directories(DoubleTest PRIVATE ${ROOT}/the-double/Source)
+target_include_directories(DoubleTest PRIVATE ${ROOT}/the-double/Source ${ROOT}/shared/tracking)
 target_compile_definitions(DoubleTest PRIVATE ${TEST_DEFS})
 target_link_libraries(DoubleTest PRIVATE juce::juce_audio_utils MyshkinBrand)
 add_test(NAME the-double COMMAND DoubleTest)
+
+# Demons and Underground: sound, timing, stability, and everything they share (shared/plugin)
+foreach(P demons underground)
+    set(T FxTest_${P})
+    juce_add_console_app(${T} VERSION 1.0.0)
+    target_sources(${T} PRIVATE fx/${P}_test.cpp ${ROOT}/${P}/Source/Plugin.cpp ${ROOT}/shared/plugin/MyshkinPlugin.cpp ${ROOT}/shared/tracking/TrackEngine.cpp)
+    target_include_directories(${T} PRIVATE ${ROOT}/${P}/Source ${ROOT}/shared/plugin ${ROOT}/shared/tracking)
+    target_compile_definitions(${T} PRIVATE ${TEST_DEFS})
+    target_link_libraries(${T} PRIVATE juce::juce_audio_utils MyshkinBrand)
+    add_test(NAME ${P} COMMAND ${T})
+endforeach()
+target_sources(FxTest_demons PRIVATE ${ROOT}/demons/Source/RingEngine.cpp)
+target_sources(FxTest_underground PRIVATE ${ROOT}/underground/Source/GrainEngine.cpp)

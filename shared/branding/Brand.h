@@ -33,6 +33,7 @@ Font ui (float height, bool bold = false);      // body text
 Image catImage();
 Image starImage (int which);                    // 0..2
 Image houseImage();
+Image cloudImage (int which);                   // 0..2
 Image borderImage();                            // hand-drawn green line
 
 // Draws the site's hand-drawn stars and house faintly in the corners, like the hero section.

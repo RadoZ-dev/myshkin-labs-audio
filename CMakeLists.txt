@@ -9,6 +9,8 @@ add_subdirectory(guitarack)
 add_subdirectory(starlooper)
 add_subdirectory(white-nights)
 add_subdirectory(the-double)
+add_subdirectory(demons)
+add_subdirectory(underground)
 
 if(MYSHKIN_BUILD_TESTS)
     enable_testing()

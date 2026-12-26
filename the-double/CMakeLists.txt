@@ -24,7 +24,7 @@ juce_add_plugin(TheDouble
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
 target_sources(TheDouble PRIVATE
-    Source/TrackEngine.cpp
+    ../shared/tracking/TrackEngine.cpp
     Source/PresetManager.cpp
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
@@ -51,4 +51,4 @@ target_link_libraries(TheDouble
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
 
-target_include_directories(TheDouble PRIVATE Source)     # Source/ProductName.h for the branding
+target_include_directories(TheDouble PRIVATE Source ../shared/tracking)     # Source/ProductName.h for the branding

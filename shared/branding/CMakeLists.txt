@@ -7,6 +7,9 @@ juce_add_binary_data(MyshkinBrandAssets SOURCES
     Resources/star2.png
     Resources/star3.png
     Resources/house.png
+    Resources/cloud1.png
+    Resources/cloud2.png
+    Resources/cloud3.png
     Resources/border.png)
 set_target_properties(MyshkinBrandAssets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
