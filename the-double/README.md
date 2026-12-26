@@ -46,13 +46,13 @@ A note can't be recognised before its string has moved through about two cycles,
 
 | | Fast | Normal | Safe |
 |---|---|---|---|
-| Low E and A strings | 40 ms | 55 ms | 70 ms |
+| Low E and A strings | 40 ms | 55 ms | 75 ms |
 | Middle strings | 20 ms | 25 ms | 40 ms |
 | High strings | 10–15 ms | 15–25 ms | 20–40 ms |
 
 For fast bass lines, play an octave up and set Transpose to −12.
 
-Accuracy of the first note on 52 recorded notes (electric, acoustic, nylon): Fast 46, Normal 49, Safe 52. On the 16 electric ones: 16, 15, 16. A wrong first note corrects itself, usually within about 40 ms.
+Accuracy of the first note on 52 recorded notes (electric, acoustic, nylon): Fast 46, Normal 49, Safe 52. On the 16 electric ones: 15, 15, 16. A wrong first note corrects itself, usually within about 40 ms.
 
 ## Limits in 0.1
 
