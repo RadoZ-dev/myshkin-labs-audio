@@ -1,0 +1,39 @@
+# Test programs (cmake -B build -DMYSHKIN_BUILD_TESTS=ON, then ctest --test-dir build -C Release).
+# The editor snapshots need a display; on a headless Linux box run them under xvfb-run.
+set(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
+set(TEST_DEFS JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_DISPLAY_SPLASH_SCREEN=0)
+
+# GuitaRack engine: routing, presets, MIDI learn, tempo, MIDI pass-through, StarLooper hosted inside
+juce_add_console_app(RackTest VERSION 1.0.0)
+target_sources(RackTest PRIVATE guitarack/rack_test.cpp ${ROOT}/guitarack/Source/Engine.cpp ${ROOT}/guitarack/Source/MainComponent.cpp)
+target_include_directories(RackTest PRIVATE ${ROOT}/guitarack/Source)
+target_compile_definitions(RackTest PRIVATE ${TEST_DEFS} JUCE_PLUGINHOST_VST3=1
+    STARLOOPER_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:StarLooper_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
+target_link_libraries(RackTest PRIVATE juce::juce_audio_utils LinkSession MyshkinBrand)
+add_dependencies(RackTest StarLooper_VST3)
+add_test(NAME guitarack COMMAND RackTest)
+
+# StarLooper: engine (lengths, overdub, undo, reverse, serial/chain, quantize) + plugin (footswitches, presets, hold to clear)
+juce_add_console_app(LooperTest VERSION 1.0.0)
+target_sources(LooperTest PRIVATE starlooper/looper_test.cpp ${ROOT}/starlooper/Source/LooperEngine.cpp
+    ${ROOT}/starlooper/Source/PresetManager.cpp ${ROOT}/starlooper/Source/PluginProcessor.cpp ${ROOT}/starlooper/Source/PluginEditor.cpp)
+target_include_directories(LooperTest PRIVATE ${ROOT}/starlooper/Source)
+target_compile_definitions(LooperTest PRIVATE ${TEST_DEFS})
+target_link_libraries(LooperTest PRIVATE juce::juce_audio_utils MyshkinBrand)
+add_test(NAME starlooper COMMAND LooperTest)
+
+# White Nights: freeze engine (level, pitch, gliss, layers, modes, noise, CPU) + plugin
+juce_add_console_app(FreezeEngineTest VERSION 1.0.0)
+target_sources(FreezeEngineTest PRIVATE white-nights/freeze_engine_test.cpp ${ROOT}/white-nights/Source/FreezeEngine.cpp)
+target_include_directories(FreezeEngineTest PRIVATE ${ROOT}/white-nights/Source)
+target_compile_definitions(FreezeEngineTest PRIVATE ${TEST_DEFS})
+target_link_libraries(FreezeEngineTest PRIVATE juce::juce_dsp juce::juce_audio_basics)
+add_test(NAME white-nights-engine COMMAND FreezeEngineTest)
+
+juce_add_console_app(FreezePluginTest VERSION 1.0.0)
+target_sources(FreezePluginTest PRIVATE white-nights/freeze_plugin_test.cpp ${ROOT}/white-nights/Source/FreezeEngine.cpp
+    ${ROOT}/white-nights/Source/PresetManager.cpp ${ROOT}/white-nights/Source/PluginProcessor.cpp ${ROOT}/white-nights/Source/PluginEditor.cpp)
+target_include_directories(FreezePluginTest PRIVATE ${ROOT}/white-nights/Source)
+target_compile_definitions(FreezePluginTest PRIVATE ${TEST_DEFS})
+target_link_libraries(FreezePluginTest PRIVATE juce::juce_audio_utils juce::juce_dsp MyshkinBrand)
+add_test(NAME white-nights-plugin COMMAND FreezePluginTest)

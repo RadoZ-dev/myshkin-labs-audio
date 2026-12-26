@@ -1,0 +1,1111 @@
+#include "Engine.h"
+
+namespace rack
+{
+
+//==============================================================================
+// Plugin editor window. Closing just hides it, so the editor keeps its state.
+struct PluginWindow final : public DocumentWindow
+{
+    PluginWindow (Slot& s, bool alwaysOnTop)
+        : DocumentWindow (s.plugin->getName(),
+                          LookAndFeel::getDefaultLookAndFeel().findColour (ResizableWindow::backgroundColourId),
+                          DocumentWindow::closeButton | DocumentWindow::minimiseButton)
+    {
+        AudioProcessorEditor* ed = s.plugin->hasEditor() ? s.plugin->createEditorIfNeeded() : nullptr;
+
+        if (ed == nullptr)
+            ed = new GenericAudioProcessorEditor (*s.plugin);
+
+        setUsingNativeTitleBar (true);
+        setContentOwned (ed, true);
+
+        if (alwaysOnTop)
+            setAlwaysOnTop (true);      // inside a DAW: don't vanish behind the host window
+        setResizable (ed->isResizable(), false);
+        centreWithSize (getWidth(), getHeight());
+        setVisible (true);
+    }
+
+    ~PluginWindow() override   { clearContentComponent(); }
+    void closeButtonPressed() override   { setVisible (false); }
+};
+
+//==============================================================================
+void Slot::configureLayout()
+{
+    auto tryLayout = [this] (const AudioChannelSet& in, const AudioChannelSet& out)
+    {
+        AudioProcessor::BusesLayout l;
+
+        for (int i = 0; i < plugin->getBusCount (true); ++i)
+            l.inputBuses.add (i == 0 ? in : AudioChannelSet::disabled());
+
+        for (int i = 0; i < plugin->getBusCount (false); ++i)
+            l.outputBuses.add (i == 0 ? out : AudioChannelSet::disabled());
+
+        return plugin->setBusesLayout (l);
+    };
+
+    if (tryLayout (AudioChannelSet::stereo(), AudioChannelSet::stereo())) return;
+    if (tryLayout (AudioChannelSet::mono(),   AudioChannelSet::stereo())) return;
+    tryLayout (AudioChannelSet::mono(), AudioChannelSet::mono());
+    // otherwise keep the plugin's default layout; process() adapts to whatever it is
+}
+
+void Slot::prepare (double sampleRate, int blockSize)
+{
+    plugin->releaseResources();
+    plugin->setRateAndBufferSizeDetails (sampleRate, blockSize);
+    plugin->prepareToPlay (sampleRate, blockSize);
+
+    numIn  = plugin->getTotalNumInputChannels();
+    numOut = plugin->getTotalNumOutputChannels();
+    scratch.setSize (jmax (2, numIn, numOut), blockSize);
+    wasActive = false;
+}
+
+void Slot::process (AudioBuffer<float>& stereo, int n, const MidiBuffer& midiIn, MidiBuffer& scratchMidi)
+{
+    if (bypassed.load (std::memory_order_relaxed))
+    {
+        wasActive = false;
+        return;
+    }
+
+    if (! wasActive)
+    {
+        plugin->reset();    // drop stale delay/reverb tails from before it was switched off
+        wasActive = true;
+    }
+
+    const int ch = jmax (1, numIn, numOut);
+    AudioBuffer<float> view (scratch.getArrayOfWritePointers(), ch, n);
+    view.clear();
+
+    if (numIn == 1)
+    {
+        view.copyFrom (0, 0, stereo, 0, 0, n);
+        view.addFrom  (0, 0, stereo, 1, 0, n);
+        view.applyGain (0, 0, n, 0.5f);
+    }
+    else if (numIn >= 2)
+    {
+        view.copyFrom (0, 0, stereo, 0, 0, n);
+        view.copyFrom (1, 0, stereo, 1, 0, n);
+    }
+
+    // each plugin gets its own copy (plugins may change or clear the buffer)
+    scratchMidi.clear();
+    scratchMidi.addEvents (midiIn, 0, n, 0);
+    plugin->processBlock (view, scratchMidi);
+
+    if (numOut == 1)
+    {
+        stereo.copyFrom (0, 0, view, 0, 0, n);
+        stereo.copyFrom (1, 0, view, 0, 0, n);
+    }
+    else if (numOut >= 2)
+    {
+        stereo.copyFrom (0, 0, view, 0, 0, n);
+        stereo.copyFrom (1, 0, view, 1, 0, n);
+    }
+}
+
+void Chain::prepare (double sr, int bs)       { for (auto& s : slots) s->prepare (sr, bs); }
+void Chain::markStale()                       { for (auto& s : slots) s->wasActive = false; }
+
+void Chain::process (AudioBuffer<float>& stereo, int n, const MidiBuffer& midiIn, MidiBuffer& m)
+{
+    for (auto& s : slots)
+        s->process (stereo, n, midiIn, m);
+}
+
+int Chain::latency() const
+{
+    int total = 0;
+
+    for (auto& s : slots)
+        if (! s->bypassed.load (std::memory_order_relaxed))
+            total += s->plugin->getLatencySamples();
+
+    return total;
+}
+
+void StereoDelay::process (AudioBuffer<float>& b, int n, int delaySamples)
+{
+    const int d = jlimit (0, (int) size - 1, delaySamples);
+    auto* l = b.getWritePointer (0);
+    auto* r = b.getWritePointer (1);
+
+    for (int i = 0; i < n; ++i)
+    {
+        buf[0][(size_t) pos] = l[i];
+        buf[1][(size_t) pos] = r[i];
+        const auto rp = (size_t) ((pos - d) & (size - 1));
+        l[i] = buf[0][rp];
+        r[i] = buf[1][rp];
+        pos = (pos + 1) & (size - 1);
+    }
+}
+
+//==============================================================================
+String Engine::sectionName (int section)
+{
+    switch (section)
+    {
+        case secInput:  return "Input";
+        case secMidA:   return "Chain A";
+        case secMidB:   return "Chain B";
+        case secOutput: return "Output";
+        default:        return "?";
+    }
+}
+
+String MidiMapping::describe() const
+{
+    String t;
+
+    switch (target)
+    {
+        case presetSelect:  t = "Select preset " + String (index + 1); break;
+        case presetNext:    t = "Next preset"; break;
+        case presetPrev:    t = "Previous preset"; break;
+        case toggleAB:      t = "A/B switch"; break;
+        case slotBypass:    t = Engine::sectionName (section) + " slot " + String (index + 1) + " on/off"; break;
+        case slotParam:     t = Engine::sectionName (section) + " slot " + String (index + 1) + " parameter #" + String (param + 1); break;
+        case masterVolume:  t = "Master volume"; break;
+        case inputGain:     t = "Input gain"; break;
+        case abMix:         t = "A/B mix"; break;
+        case tapTempo:      t = "Tap tempo"; break;
+        default:            t = "?"; break;
+    }
+
+    return "CC " + String (cc) + "   ->   " + t
+         + (isSwitch() ? (followValue ? "   (value: 0 = off)" : "   (every message)") : String());
+}
+
+//==============================================================================
+Engine::Engine()
+{
+    addDefaultFormatsToManager (formatManager);
+    link = std::make_unique<LinkSession> (120.0);
+    presets.push_back (std::make_unique<Preset>());
+    presets.back()->name = "Preset 1";
+
+    // The scanned plugin list is shared by every GuitaRack (app and plugin instances)
+    if (auto xml = parseXML (knownPluginsFile()))
+        knownPlugins.recreateFromXml (*xml);
+    else if (auto legacy = parseXML (legacySessionFile()))     // list saved by the old app
+        if (auto* k = legacy->getChildByName ("KnownPlugins"))
+            if (auto* list = k->getFirstChildElement())
+                knownPlugins.recreateFromXml (*list);
+
+    knownPlugins.addChangeListener (this);
+}
+
+Engine::~Engine()
+{
+    knownPlugins.removeChangeListener (this);
+
+    // plugins (and their windows) must go before the format manager
+    presets.clear();
+    inputChain.slots.clear();
+    outputChain.slots.clear();
+}
+
+void Engine::changeListenerCallback (ChangeBroadcaster*)
+{
+    dataDir().createDirectory();
+
+    if (auto xml = knownPlugins.createXml())
+        xml->writeTo (knownPluginsFile());
+}
+
+void Engine::forEachChain (const std::function<void (Chain&)>& fn)
+{
+    fn (inputChain);
+    fn (outputChain);
+
+    for (auto& p : presets)
+    {
+        fn (p->a);
+        fn (p->b);
+    }
+}
+
+void Engine::closeAllPluginWindows()
+{
+    forEachChain ([] (Chain& c) { for (auto& s : c.slots) s->window.reset(); });
+}
+
+File Engine::dataDir()
+{
+    return File::getSpecialLocation (File::userApplicationDataDirectory).getChildFile ("GuitarRack");
+}
+
+//==============================================================================
+std::unique_ptr<Slot> Engine::createSlot (const PluginDescription& desc, String& error)
+{
+    auto instance = formatManager.createPluginInstance (desc, sampleRate, blockSize, error);
+
+    if (instance == nullptr)
+    {
+        if (error.isEmpty())
+            error = "Could not load " + desc.name;
+
+        return {};
+    }
+
+    auto slot = std::make_unique<Slot>();
+    slot->desc = desc;
+    slot->plugin = std::move (instance);
+    slot->plugin->setPlayHead (&playHead);
+    slot->configureLayout();
+    slot->prepare (sampleRate, blockSize);
+    return slot;
+}
+
+std::unique_ptr<XmlElement> Engine::chainToXml (const Chain& c, const String& tag)
+{
+    auto xml = std::make_unique<XmlElement> (tag);
+
+    for (auto& s : c.slots)
+    {
+        auto* e = xml->createNewChildElement ("Slot");
+        e->setAttribute ("bypassed", s->bypassed.load());
+        e->addChildElement (s->desc.createXml().release());
+
+        MemoryBlock state;
+        s->plugin->getStateInformation (state);
+        e->createNewChildElement ("State")->addTextElement (state.toBase64Encoding());
+    }
+
+    return xml;
+}
+
+void Engine::chainFromXml (Chain& c, const XmlElement* xml, StringArray& warnings)
+{
+    if (xml == nullptr)
+        return;
+
+    for (auto* e : xml->getChildWithTagNameIterator ("Slot"))
+    {
+        PluginDescription desc;
+        auto* pd = e->getChildByName ("PLUGIN");
+
+        if (pd == nullptr || ! desc.loadFromXml (*pd))
+            continue;
+
+        String error;
+        auto slot = createSlot (desc, error);
+
+        if (slot == nullptr)
+        {
+            warnings.add (desc.name + ": " + error);
+            continue;
+        }
+
+        if (auto* st = e->getChildByName ("State"))
+        {
+            MemoryBlock state;
+
+            if (state.fromBase64Encoding (st->getAllSubText()) && state.getSize() > 0)
+                slot->plugin->setStateInformation (state.getData(), (int) state.getSize());
+        }
+
+        slot->bypassed = e->getBoolAttribute ("bypassed", false);
+        c.slots.push_back (std::move (slot));
+    }
+}
+
+std::unique_ptr<XmlElement> Engine::presetToXml (const Preset& p)
+{
+    auto xml = std::make_unique<XmlElement> ("Preset");
+    xml->setAttribute ("name", p.name);
+    xml->setAttribute ("mode", p.mode.load());
+    xml->setAttribute ("mix", (double) p.mix.load());
+    xml->setAttribute ("bActive", p.bActive.load());
+    xml->addChildElement (chainToXml (p.a, "ChainA").release());
+    xml->addChildElement (chainToXml (p.b, "ChainB").release());
+    return xml;
+}
+
+std::unique_ptr<Preset> Engine::presetFromXml (const XmlElement& xml, StringArray& warnings)
+{
+    auto p = std::make_unique<Preset>();
+    p->name    = xml.getStringAttribute ("name", "Preset");
+    p->mode    = jlimit (0, 2, xml.getIntAttribute ("mode", modeSingle));
+    p->mix     = (float) jlimit (0.0, 1.0, xml.getDoubleAttribute ("mix", 0.5));
+    p->bActive = xml.getBoolAttribute ("bActive", false);
+    chainFromXml (p->a, xml.getChildByName ("ChainA"), warnings);
+    chainFromXml (p->b, xml.getChildByName ("ChainB"), warnings);
+    return p;
+}
+
+std::unique_ptr<XmlElement> Engine::toXml()
+{
+    auto xml = std::make_unique<XmlElement> ("GuitarRack");     // tag kept so old sessions still load
+    xml->setAttribute ("version", 2);
+    xml->setAttribute ("currentPreset", pendingPreset.load());
+    xml->setAttribute ("inputGainDb", (double) inputGainDb.load());
+    xml->setAttribute ("masterDb", (double) masterDb.load());
+    xml->setAttribute ("stereoInput", stereoInput.load());
+    xml->setAttribute ("bpm", internalBpm);
+    xml->setAttribute ("link", isLinkEnabled());
+
+    xml->addChildElement (chainToXml (inputChain, "Input").release());
+    xml->addChildElement (chainToXml (outputChain, "Output").release());
+
+    auto* ps = xml->createNewChildElement ("Presets");
+
+    for (auto& p : presets)
+        ps->addChildElement (presetToXml (*p).release());
+
+    auto* mm = xml->createNewChildElement ("Midi");
+
+    for (auto& m : mappings)
+    {
+        auto* e = mm->createNewChildElement ("Map");
+        e->setAttribute ("cc", m.cc);
+        e->setAttribute ("target", m.target);
+        e->setAttribute ("section", m.section);
+        e->setAttribute ("index", m.index);
+        e->setAttribute ("param", m.param);
+        e->setAttribute ("follow", m.followValue);
+    }
+
+    return xml;
+}
+
+StringArray Engine::restore (const XmlElement& xml)
+{
+    StringArray warnings;
+
+    if (! xml.hasTagName ("GuitarRack"))
+    {
+        warnings.add ("This is not a GuitaRack session.");
+        return warnings;
+    }
+
+    // Build everything first (loading plugins can take a while), then swap it in.
+    Chain newInput, newOutput;
+    std::vector<std::unique_ptr<Preset>> newPresets;
+    std::vector<MidiMapping> newMappings;
+
+    chainFromXml (newInput,  xml.getChildByName ("Input"),  warnings);
+    chainFromXml (newOutput, xml.getChildByName ("Output"), warnings);
+
+    if (auto* ps = xml.getChildByName ("Presets"))
+        for (auto* e : ps->getChildWithTagNameIterator ("Preset"))
+            newPresets.push_back (presetFromXml (*e, warnings));
+
+    if (newPresets.empty())
+    {
+        newPresets.push_back (std::make_unique<Preset>());
+        newPresets.back()->name = "Preset 1";
+    }
+
+    if (auto* mm = xml.getChildByName ("Midi"))
+    {
+        for (auto* e : mm->getChildWithTagNameIterator ("Map"))
+        {
+            MidiMapping m;
+            m.cc          = e->getIntAttribute ("cc", -1);
+            m.target      = e->getIntAttribute ("target", MidiMapping::slotBypass);
+            m.section     = e->getIntAttribute ("section", secMidA);
+            m.index       = e->getIntAttribute ("index", 0);
+            m.param       = e->getIntAttribute ("param", 0);
+            m.followValue = e->getBoolAttribute ("follow", true);
+
+            if (m.cc >= 0)
+                newMappings.push_back (m);
+        }
+    }
+
+    const int cur = jlimit (0, (int) newPresets.size() - 1, xml.getIntAttribute ("currentPreset", 0));
+
+    {
+        const ScopedLock sl (lock);
+        std::swap (inputChain.slots, newInput.slots);
+        std::swap (outputChain.slots, newOutput.slots);
+        presets.swap (newPresets);
+        mappings.swap (newMappings);
+
+        currentPreset = cur;
+        pendingPreset = cur;
+        activeB = presets[(size_t) cur]->bActive;
+        fadeInNext = true;
+    }
+
+    inputGainDb = (float) xml.getDoubleAttribute ("inputGainDb", 0.0);
+    masterDb    = (float) xml.getDoubleAttribute ("masterDb", 0.0);
+    stereoInput = xml.getBoolAttribute ("stereoInput", false);
+    requestedBpm = jlimit (20.0, 300.0, xml.getDoubleAttribute ("bpm", 120.0));
+    setLinkEnabled (xml.getBoolAttribute ("link", false));
+
+    ++changeCounter;
+    return warnings;        // the old plugins are destroyed here, outside the lock
+}
+
+bool Engine::saveToFile (const File& f)
+{
+    auto xml = toXml();
+    return xml != nullptr && xml->writeTo (f);
+}
+
+StringArray Engine::loadFromFile (const File& f)
+{
+    if (auto xml = parseXML (f))
+        return restore (*xml);
+
+    return StringArray ("Could not read " + f.getFullPathName());
+}
+
+//==============================================================================
+Chain* Engine::chainFor (int section, int presetIndex)
+{
+    if (section == secInput)  return &inputChain;
+    if (section == secOutput) return &outputChain;
+
+    if (! isPositiveAndBelow (presetIndex, (int) presets.size()))
+        return nullptr;
+
+    auto& p = *presets[(size_t) presetIndex];
+    return section == secMidA ? &p.a : &p.b;
+}
+
+Preset* Engine::viewedPreset()
+{
+    const int i = pendingPreset.load();
+    return isPositiveAndBelow (i, (int) presets.size()) ? presets[(size_t) i].get() : nullptr;
+}
+
+Chain* Engine::getChain (int section)   { return chainFor (section, pendingPreset.load()); }
+
+String Engine::addPlugin (int section, const PluginDescription& desc)
+{
+    String error;
+    auto slot = createSlot (desc, error);
+
+    if (slot == nullptr)
+        return error;
+
+    if (auto* c = getChain (section))
+    {
+        const ScopedLock sl (lock);
+        c->slots.push_back (std::move (slot));
+    }
+
+    ++changeCounter;
+    return {};
+}
+
+void Engine::removeSlot (int section, int index)
+{
+    std::unique_ptr<Slot> dead;
+
+    if (auto* c = getChain (section))
+    {
+        if (isPositiveAndBelow (index, (int) c->slots.size()))
+        {
+            const ScopedLock sl (lock);
+            dead = std::move (c->slots[(size_t) index]);
+            c->slots.erase (c->slots.begin() + index);
+        }
+    }
+
+    ++changeCounter;    // `dead` is destroyed here, outside the lock
+}
+
+void Engine::moveSlot (int section, int index, int delta)
+{
+    if (auto* c = getChain (section))
+    {
+        const int other = index + delta;
+
+        if (isPositiveAndBelow (index, (int) c->slots.size()) && isPositiveAndBelow (other, (int) c->slots.size()))
+        {
+            const ScopedLock sl (lock);
+            std::swap (c->slots[(size_t) index], c->slots[(size_t) other]);
+        }
+    }
+
+    ++changeCounter;
+}
+
+void Engine::openEditor (Slot& slot)
+{
+    if (slot.window == nullptr)
+        slot.window = std::make_unique<PluginWindow> (slot, runningAsPlugin);
+
+    slot.window->setVisible (true);
+    slot.window->toFront (true);
+}
+
+void Engine::setLinkEnabled (bool shouldBeOn)
+{
+    if (link != nullptr)
+        link->setEnabled (shouldBeOn);
+
+    ++changeCounter;
+}
+
+//==============================================================================
+void Engine::selectPreset (int index)
+{
+    if (isPositiveAndBelow (index, (int) presets.size()))
+        pendingPreset = index;
+
+    ++changeCounter;
+}
+
+void Engine::addPreset (const String& name)
+{
+    auto p = std::make_unique<Preset>();
+    p->name = name;
+
+    {
+        const ScopedLock sl (lock);
+        presets.push_back (std::move (p));
+    }
+
+    selectPreset ((int) presets.size() - 1);
+}
+
+void Engine::duplicatePreset (int index)
+{
+    if (! isPositiveAndBelow (index, (int) presets.size()))
+        return;
+
+    StringArray ignored;
+    auto xml = presetToXml (*presets[(size_t) index]);
+    auto p = presetFromXml (*xml, ignored);
+    p->name << " copy";
+
+    {
+        const ScopedLock sl (lock);
+        presets.push_back (std::move (p));
+    }
+
+    selectPreset ((int) presets.size() - 1);
+}
+
+void Engine::deletePreset (int index)
+{
+    if (presets.size() <= 1 || ! isPositiveAndBelow (index, (int) presets.size()))
+        return;
+
+    std::unique_ptr<Preset> dead;
+
+    {
+        const ScopedLock sl (lock);
+        dead = std::move (presets[(size_t) index]);
+        presets.erase (presets.begin() + index);
+
+        int cur = pendingPreset.load();
+
+        if (cur > index)
+            --cur;
+
+        cur = jlimit (0, (int) presets.size() - 1, cur);
+        currentPreset = cur;
+        pendingPreset = cur;
+
+        auto& p = *presets[(size_t) cur];
+        activeB = p.bActive;
+        p.a.markStale();
+        p.b.markStale();
+    }
+
+    ++changeCounter;
+}
+
+void Engine::movePreset (int index, int delta)
+{
+    const int other = index + delta;
+
+    if (! isPositiveAndBelow (index, (int) presets.size()) || ! isPositiveAndBelow (other, (int) presets.size()))
+        return;
+
+    {
+        const ScopedLock sl (lock);
+        std::swap (presets[(size_t) index], presets[(size_t) other]);
+
+        auto remap = [index, other] (std::atomic<int>& v)
+        {
+            const int x = v.load();
+            if (x == index)       v = other;
+            else if (x == other)  v = index;
+        };
+
+        remap (currentPreset);
+        remap (pendingPreset);
+    }
+
+    ++changeCounter;
+}
+
+void Engine::renamePreset (int index, const String& name)
+{
+    if (isPositiveAndBelow (index, (int) presets.size()))
+        presets[(size_t) index]->name = name;
+
+    ++changeCounter;
+}
+
+//==============================================================================
+void Engine::beginLearn (const MidiMapping& t)
+{
+    learnTemplate = t;
+    learnedCC = -1;
+    learnActive = true;
+}
+
+void Engine::cancelLearn()      { learnActive = false; learnedCC = -1; }
+
+bool Engine::pollLearn()
+{
+    const int cc = learnedCC.exchange (-1);
+
+    if (cc < 0)
+        return false;
+
+    auto m = learnTemplate;
+    m.cc = cc;
+
+    {
+        const ScopedLock sl (lock);
+        mappings.erase (std::remove_if (mappings.begin(), mappings.end(),
+                                        [&m] (const MidiMapping& o) { return o.sameTarget (m); }),
+                        mappings.end());
+        mappings.push_back (m);
+    }
+
+    ++changeCounter;
+    return true;
+}
+
+void Engine::removeMapping (int index)
+{
+    if (isPositiveAndBelow (index, (int) mappings.size()))
+    {
+        const ScopedLock sl (lock);
+        mappings.erase (mappings.begin() + index);
+    }
+
+    ++changeCounter;
+}
+
+String Engine::lastMidiText() const
+{
+    const int v = lastMidi.load();
+
+    if (v < 0)
+        return "nothing received yet";
+
+    const int type = v >> 16, num = (v >> 8) & 0x7f, val = v & 0x7f;
+    return type == 1 ? "Program Change " + String (num) + "  (preset " + String (num + 1) + ")"
+                     : "CC " + String (num) + " = " + String (val);
+}
+
+//==============================================================================
+bool Engine::handleMidiOnAudioThread (const MidiMessage& m)
+{
+    if (m.isProgramChange())
+    {
+        const int pc = m.getProgramChangeNumber();
+        lastMidi = (1 << 16) | (pc << 8);
+        ++changeCounter;
+
+        if (pc < (int) presets.size())
+        {
+            pendingPreset = pc;
+            return true;
+        }
+
+        return false;           // no such preset: pass it on to the plugins
+    }
+    else if (m.isController())
+    {
+        const int cc = m.getControllerNumber(), value = m.getControllerValue();
+        lastMidi = (2 << 16) | (cc << 8) | value;
+
+        if (learnActive.load())
+        {
+            learnedCC = cc;
+            learnActive = false;
+            return true;
+        }
+
+        bool used = false;
+
+        for (auto& map : mappings)
+            if (map.cc == cc)
+            {
+                applyMapping (map, value);
+                used = true;
+            }
+
+        ++changeCounter;
+        return used;            // CCs GuitaRack isn't mapped to go on to the plugins
+    }
+
+    return false;               // notes etc.: for the plugins
+}
+
+void Engine::applyMapping (const MidiMapping& m, int value)
+{
+    const int numPresets = (int) presets.size();
+    const int pending = jlimit (0, numPresets - 1, pendingPreset.load());
+    const bool trigger = ! m.followValue || value > 0;
+    const float norm = (float) value / 127.0f;
+
+    switch (m.target)
+    {
+        case MidiMapping::presetSelect:
+            if (trigger && m.index < numPresets)
+                pendingPreset = m.index;
+            break;
+
+        case MidiMapping::presetNext:
+            if (trigger)
+                pendingPreset = (pending + 1) % numPresets;
+            break;
+
+        case MidiMapping::presetPrev:
+            if (trigger)
+                pendingPreset = (pending + numPresets - 1) % numPresets;
+            break;
+
+        case MidiMapping::toggleAB:
+        {
+            auto& p = *presets[(size_t) pending];
+            p.bActive = m.followValue ? value > 0 : ! p.bActive.load();
+            break;
+        }
+
+        case MidiMapping::slotBypass:
+        case MidiMapping::slotParam:
+        {
+            auto* c = chainFor (m.section, pending);
+
+            if (c == nullptr || ! isPositiveAndBelow (m.index, (int) c->slots.size()))
+                break;
+
+            auto& s = *c->slots[(size_t) m.index];
+
+            if (m.target == MidiMapping::slotBypass)
+            {
+                const bool active = m.followValue ? value > 0 : s.bypassed.load();
+                s.bypassed = ! active;
+            }
+            else
+            {
+                auto& params = s.plugin->getParameters();
+
+                if (isPositiveAndBelow (m.param, params.size()))
+                    params.getUnchecked (m.param)->setValue (norm);
+            }
+
+            break;
+        }
+
+        case MidiMapping::masterVolume:
+            masterDb = value == 0 ? -100.0f : Decibels::gainToDecibels (norm * norm);
+            break;
+
+        case MidiMapping::inputGain:
+            inputGainDb = jmap (norm, -24.0f, 24.0f);
+            break;
+
+        case MidiMapping::abMix:
+            presets[(size_t) pending]->mix = norm;
+            break;
+
+        case MidiMapping::tapTempo:
+            if (trigger)
+            {
+                const double tapped = midiTapper.tap (audioTimeSec);
+
+                if (tapped > 0.0)
+                    requestedBpm = tapped;
+            }
+            break;
+
+        default:
+            break;
+    }
+}
+
+//==============================================================================
+void Engine::prepare (double sr, int maxBlock)
+{
+    const ScopedLock sl (lock);
+    prepared = false;
+
+    sampleRate = sr > 0.0 ? sr : 48000.0;
+    blockSize  = jmax (16, maxBlock);
+
+    mainBuf.setSize (2, blockSize);
+    forwardMidi.ensureSize (8192);
+    chunkMidi.ensureSize (8192);
+    scratchMidi.ensureSize (8192);
+    sideBuf.setSize (2, blockSize);
+    mainBuf.clear();
+    sideBuf.clear();
+
+    forEachChain ([this] (Chain& c) { c.prepare (sampleRate, blockSize); });
+    prepared = true;
+}
+
+void Engine::release()
+{
+    prepared = false;
+}
+
+void Engine::process (AudioBuffer<float>& io, int numIn, int numOut, MidiBuffer& midi, AudioPlayHead* host)
+{
+    ScopedNoDenormals noDenormals;
+    const int numSamples = io.getNumSamples();
+    numIn  = jmin (numIn,  io.getNumChannels());
+    numOut = jmin (numOut, io.getNumChannels());
+
+    const int64 blockStart = samplePos;
+    samplePos += numSamples;
+
+    const ScopedTryLock tl (lock);     // the UI holds this only for pointer swaps
+
+    if (! tl.isLocked() || ! prepared.load() || presets.empty())
+    {
+        io.clear();
+        return;
+    }
+
+    audioTimeSec = (double) blockStart / sampleRate;
+
+    forwardMidi.clear();
+
+    for (const auto meta : midi)
+        if (! handleMidiOnAudioThread (meta.getMessage()))
+            forwardMidi.addEvent (meta.getMessage(), meta.samplePosition);
+
+    // ---- tempo: the DAW if it gives one, else Link if enabled, else our own clock ------------
+    hostBpm = -1.0;
+    hostBeatValid = false;
+
+    if (host != nullptr)
+    {
+        if (const auto pos = host->getPosition())
+        {
+            if (const auto b = pos->getBpm(); b.hasValue() && *b > 0.0)
+                hostBpm = *b;
+
+            if (const auto ppq = pos->getPpqPosition(); ppq.hasValue() && pos->getIsPlaying())
+            {
+                hostBeat = *ppq;
+                hostBeatValid = true;
+            }
+        }
+    }
+
+    tempoFromHost = hostBpm > 0.0;
+    const double req = requestedBpm.exchange (-1.0);
+
+    if (req > 0.0 && ! tempoFromHost.load())
+        internalBpm = jlimit (20.0, 300.0, req);
+
+    useLinkThisBlock = ! tempoFromHost.load() && isLinkEnabled();
+
+    if (useLinkThisBlock)
+    {
+        link->beginAudio (0);
+
+        if (req > 0.0)
+            link->requestTempo (internalBpm);
+    }
+
+    // in-place processing: each chunk reads its input before writing its output
+    const float* in[2]  = { numIn  > 0 ? io.getReadPointer (0) : nullptr,
+                            numIn  > 1 ? io.getReadPointer (1) : nullptr };
+    float*       out[2] = { numOut > 0 ? io.getWritePointer (0) : nullptr,
+                            numOut > 1 ? io.getWritePointer (1) : nullptr };
+
+    for (int offset = 0; offset < numSamples; offset += blockSize)
+    {
+        const int n = jmin (blockSize, numSamples - offset);
+        updateTempo (blockStart, offset, n);
+        processChunk (in, jmin (numIn, 2), out, jmin (numOut, 2), offset, n);
+    }
+
+    for (int ch = 2; ch < io.getNumChannels(); ++ch)
+        io.clear (ch, 0, numSamples);
+
+    if (useLinkThisBlock)
+        link->endAudio();
+}
+
+void Engine::updateTempo (int64 blockStart, int offset, int n)
+{
+    double beat = internalBeat, tempo = internalBpm;
+
+    if (hostBpm > 0.0)
+    {
+        tempo = hostBpm;
+        internalBpm = tempo;
+
+        if (hostBeatValid)      // DAW playing: follow its bar position
+            beat = hostBeat + offset * tempo / (60.0 * sampleRate);
+        // DAW stopped: keep running on our own clock at the DAW's tempo
+    }
+    else if (useLinkThisBlock)
+    {
+        const auto b = link->beatAt ((double) offset / sampleRate);
+        beat = b.beat;
+        tempo = b.bpm;
+        internalBpm = tempo;    // so turning Link off doesn't jump
+    }
+
+    auto& info = playHead.info;
+    info.setBpm (tempo);
+    info.setPpqPosition (beat);
+    info.setPpqPositionOfLastBarStart (std::floor (beat / 4.0) * 4.0);
+    info.setTimeSignature (AudioPlayHead::TimeSignature { 4, 4 });
+    info.setIsPlaying (true);       // a guitar rig is always "playing"
+    info.setTimeInSamples (blockStart + offset);
+    info.setTimeInSeconds ((double) (blockStart + offset) / sampleRate);
+
+    internalBeat = beat + n * tempo / (60.0 * sampleRate);
+    bpm = tempo;
+    beatNow = beat;
+}
+
+int Engine::currentLatency (const Preset& p) const
+{
+    const int mode = p.mode.load();
+
+    if (mode == modeParallel)
+        return jmax (p.a.latency(), p.b.latency());
+
+    return ((mode == modeAB && activeB) ? p.b : p.a).latency();
+}
+
+void Engine::processMiddle (Preset& p, AudioBuffer<float>& main, int n)
+{
+    const int mode = p.mode.load();
+
+    if (mode == modeParallel)
+    {
+        AudioBuffer<float> side (sideBuf.getArrayOfWritePointers(), 2, n);
+        side.copyFrom (0, 0, main, 0, 0, n);
+        side.copyFrom (1, 0, main, 1, 0, n);
+
+        p.a.process (main, n, chunkMidi, scratchMidi);
+        p.b.process (side, n, chunkMidi, scratchMidi);
+
+        // keep both chains time-aligned so they don't comb-filter
+        const int la = p.a.latency(), lb = p.b.latency();
+        delayA.process (main, n, jmax (0, lb - la));
+        delayB.process (side, n, jmax (0, la - lb));
+
+        const float mix = jlimit (0.0f, 1.0f, p.mix.load());
+        const float gA = jmin (1.0f, 2.0f * (1.0f - mix));
+        const float gB = jmin (1.0f, 2.0f * mix);
+
+        main.applyGainRamp (0, n, lastGA, gA);
+
+        for (int ch = 0; ch < 2; ++ch)
+            main.addFromWithRamp (ch, 0, side.getReadPointer (ch), n, lastGB, gB);
+
+        lastGA = gA;
+        lastGB = gB;
+    }
+    else
+    {
+        ((mode == modeAB && activeB) ? p.b : p.a).process (main, n, chunkMidi, scratchMidi);
+    }
+}
+
+void Engine::processChunk (const float* const* in, int numIn, float* const* out, int numOut, int offset, int n)
+{
+    AudioBuffer<float> main (mainBuf.getArrayOfWritePointers(), 2, n);
+
+    // the MIDI for this chunk, timed from its start
+    chunkMidi.clear();
+    chunkMidi.addEvents (forwardMidi, offset, n, -offset);
+
+    // ---- input -------------------------------------------------------------
+    if (numIn <= 0 || in[0] == nullptr)
+    {
+        main.clear();
+    }
+    else
+    {
+        const bool stereo = stereoInput.load() && numIn > 1 && in[1] != nullptr;
+        main.copyFrom (0, 0, in[0] + offset, n);
+        main.copyFrom (1, 0, (stereo ? in[1] : in[0]) + offset, n);
+    }
+
+    const float inGain = Decibels::decibelsToGain (inputGainDb.load(), -60.0f);
+    main.applyGainRamp (0, n, lastInGain, inGain);
+    lastInGain = inGain;
+    inLevel = jmax (inLevel.load(), main.getMagnitude (0, n));
+
+    // ---- section 1: always-on input chain ------------------------------------
+    inputChain.process (main, n, chunkMidi, scratchMidi);
+
+    // ---- section 2: switchable presets ----------------------------------------
+    const int numPresets = (int) presets.size();
+    const int cur  = jlimit (0, numPresets - 1, currentPreset.load());
+    const int pend = jlimit (0, numPresets - 1, pendingPreset.load());
+    auto& preset = *presets[(size_t) cur];
+
+    const bool wantB = preset.bActive.load();
+    const bool switching = pend != cur || (preset.mode.load() == modeAB && wantB != activeB);
+
+    processMiddle (preset, main, n);
+    pathLatency = inputChain.latency() + currentLatency (preset) + outputChain.latency();
+
+    if (fadeInNext)
+    {
+        main.applyGainRamp (0, n, 0.0f, 1.0f);
+        fadeInNext = false;
+    }
+
+    if (switching)
+    {
+        // fade this block out, switch, fade the next one in => no click
+        main.applyGainRamp (0, n, 1.0f, 0.0f);
+
+        auto& next = *presets[(size_t) pend];
+        currentPreset = pend;
+        activeB = next.bActive.load();
+        next.a.markStale();
+        next.b.markStale();
+        fadeInNext = true;
+        ++changeCounter;
+    }
+
+    // ---- section 3: always-on output chain --------------------------------------
+    outputChain.process (main, n, chunkMidi, scratchMidi);
+
+    const float master = Decibels::decibelsToGain (masterDb.load(), -60.0f);
+    main.applyGainRamp (0, n, lastMaster, master);
+    lastMaster = master;
+    outLevel = jmax (outLevel.load(), main.getMagnitude (0, n));
+
+    // ---- output ---------------------------------------------------------------------
+    if (numOut >= 2 && out[0] != nullptr && out[1] != nullptr)
+    {
+        FloatVectorOperations::copy (out[0] + offset, main.getReadPointer (0), n);
+        FloatVectorOperations::copy (out[1] + offset, main.getReadPointer (1), n);
+    }
+    else if (numOut >= 1 && out[0] != nullptr)
+    {
+        FloatVectorOperations::copy (out[0] + offset, main.getReadPointer (0), n);
+        FloatVectorOperations::add  (out[0] + offset, main.getReadPointer (1), n);
+        FloatVectorOperations::multiply (out[0] + offset, 0.5f, n);
+    }
+}
+
+} // namespace rack

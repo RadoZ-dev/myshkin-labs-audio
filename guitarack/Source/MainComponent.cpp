@@ -1,0 +1,900 @@
+#include "MainComponent.h"
+
+namespace rack
+{
+
+static const char* learnPrompt = "MIDI learn: press a footswitch or move a pedal on the MP-100...";
+
+//==============================================================================
+struct ChainView::Row final : public Component
+{
+    Row (ChainView& o, int i, Slot& s) : owner (o), index (i), slot (s)
+    {
+        power.setTooltip ("Effect on / off");
+        power.onClick = [this] { slot.bypassed = ! power.getToggleState(); };
+        addAndMakeVisible (power);
+
+        name.setButtonText (slot.plugin->getName());
+        name.setTooltip ("Open the plugin window");
+        name.onClick = [this] { owner.engine.openEditor (slot); };
+        addAndMakeVisible (name);
+
+        menu.onClick = [this] { showMenu(); };
+        addAndMakeVisible (menu);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (0, 2);
+        power.setBounds (r.removeFromLeft (30));
+        menu.setBounds (r.removeFromRight (34));
+        name.setBounds (r.reduced (3, 0));
+    }
+
+    void showMenu()
+    {
+        PopupMenu m;
+        m.addItem (1, "Open plugin window");
+        m.addSeparator();
+        m.addItem (2, "MIDI learn: on/off footswitch");
+
+        PopupMenu params;
+        auto& ps = slot.plugin->getParameters();
+
+        for (int i = 0; i < jmin (ps.size(), 400); ++i)
+            if (ps.getUnchecked (i)->isAutomatable())
+                params.addItem (1000 + i, ps.getUnchecked (i)->getName (48));
+
+        m.addSubMenu ("MIDI learn: parameter (expression pedal)", params, params.getNumItems() > 0);
+        m.addSeparator();
+        m.addItem (3, "Move up", index > 0);
+        m.addItem (4, "Move down", index < owner.rows.size() - 1);
+        m.addItem (5, "Remove");
+
+        m.showMenuAsync (PopupMenu::Options().withTargetComponent (&menu),
+                         [safe = Component::SafePointer<ChainView> (&owner), i = index, s = &slot] (int result)
+                         {
+                             if (safe != nullptr && result != 0)
+                                 safe->handleMenu (i, s, result);
+                         });
+    }
+
+    ChainView& owner;
+    const int index;
+    Slot& slot;
+    ToggleButton power;
+    TextButton name, menu { "..." };
+};
+
+ChainView::ChainView (Engine& e, int sec, std::function<void (const String&)> statusFn)
+    : engine (e), section (sec), title (Engine::sectionName (sec)), setStatus (std::move (statusFn))
+{
+    addButton.onClick = [this] { showAddMenu(); };
+    addAndMakeVisible (addButton);
+}
+
+void ChainView::setAccent (Colour c)
+{
+    accent = c;
+    addButton.setColour (TextButton::buttonColourId, brand::colours::panelHi);
+    repaint();
+}
+
+void ChainView::paint (Graphics& g)
+{
+    using namespace brand::colours;
+    auto r = getLocalBounds().toFloat().reduced (2.0f);
+
+    g.setColour (panel.withAlpha (0.88f));
+    g.fillRoundedRectangle (r, 8.0f);
+    g.setColour (line);
+    g.drawRoundedRectangle (r, 8.0f, 1.0f);
+
+    // accent strip along the top, like a coloured pedal
+    auto strip = r.removeFromTop (4.0f).reduced (8.0f, 0.0f);
+    g.setColour (accent);
+    g.fillRoundedRectangle (strip.translated (0.0f, 2.0f), 2.0f);
+
+    brand::drawGlowText (g, title, getLocalBounds().removeFromTop (40).reduced (12, 0).toFloat().translated (0.0f, 3.0f),
+                         brand::display (22.0f), text.withAlpha (isEnabled() ? 1.0f : 0.4f), Justification::centredLeft, 0.25f);
+}
+
+void ChainView::resized()
+{
+    auto r = getLocalBounds().reduced (10, 4);
+    r.removeFromTop (38);
+
+    for (auto* row : rows)
+        row->setBounds (r.removeFromTop (32));
+
+    r.removeFromTop (4);
+    addButton.setBounds (r.removeFromTop (28));
+}
+
+void ChainView::refresh()
+{
+    std::vector<Slot*> now;
+
+    if (auto* chain = engine.getChain (section))
+        for (auto& s : chain->slots)
+            now.push_back (s.get());
+
+    if (now != cached)
+    {
+        cached = now;
+        rows.clear();
+
+        for (int i = 0; i < (int) now.size(); ++i)
+        {
+            auto* row = rows.add (new Row (*this, i, *now[(size_t) i]));
+            row->power.setColour (ToggleButton::tickColourId, accent);
+            addAndMakeVisible (row);
+        }
+
+        resized();
+    }
+
+    for (auto* row : rows)
+        row->power.setToggleState (! row->slot.bypassed.load(), dontSendNotification);
+}
+
+void ChainView::showAddMenu()
+{
+    Array<PluginDescription> types;
+
+    for (auto& t : engine.knownPlugins.getTypes())
+        if (! t.isInstrument && t.name != brand::productName)     // never host ourselves
+            types.add (t);
+
+    if (types.isEmpty())
+    {
+        setStatus ("No plugins found yet - open \"Plugins\" and run a scan first.");
+        return;
+    }
+
+    PopupMenu m;
+    KnownPluginList::addToMenu (m, types, KnownPluginList::sortByManufacturer);
+
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&addButton),
+                     [safe = Component::SafePointer<ChainView> (this), types] (int result)
+                     {
+                         if (safe == nullptr || result == 0)
+                             return;
+
+                         const int i = KnownPluginList::getIndexChosenByMenu (types, result);
+
+                         if (! isPositiveAndBelow (i, types.size()))
+                             return;
+
+                         const auto error = safe->engine.addPlugin (safe->section, types.getReference (i));
+                         safe->setStatus (error.isEmpty() ? "Added " + types.getReference (i).name : "Could not load plugin: " + error);
+                         safe->refresh();
+                     });
+}
+
+void ChainView::handleMenu (int index, Slot* slot, int result)
+{
+    auto* chain = engine.getChain (section);
+
+    if (chain == nullptr || ! isPositiveAndBelow (index, (int) chain->slots.size())
+         || chain->slots[(size_t) index].get() != slot)
+        return;
+
+    MidiMapping m;
+    m.section = section;
+    m.index = index;
+
+    if (result == 1)        engine.openEditor (*slot);
+    else if (result == 3)   engine.moveSlot (section, index, -1);
+    else if (result == 4)   engine.moveSlot (section, index, 1);
+    else if (result == 5)   engine.removeSlot (section, index);
+    else if (result == 2)
+    {
+        m.target = MidiMapping::slotBypass;
+        m.followValue = true;
+        engine.beginLearn (m);
+        setStatus (learnPrompt);
+    }
+    else if (result >= 1000)
+    {
+        m.target = MidiMapping::slotParam;
+        m.param = result - 1000;
+        engine.beginLearn (m);
+        setStatus (learnPrompt);
+    }
+
+    refresh();
+}
+
+//==============================================================================
+// MIDI map dialog: list of mappings + "learn" for the non-slot targets.
+class MidiMapPanel final : public Component,
+                           private ListBoxModel,
+                           private Timer
+{
+public:
+    explicit MidiMapPanel (Engine& e) : engine (e)
+    {
+        list.setModel (this);
+        list.setRowHeight (24);
+        addAndMakeVisible (list);
+
+        targetBox.addItem ("Select preset number...", 1 + MidiMapping::presetSelect);
+        targetBox.addItem ("Next preset",             1 + MidiMapping::presetNext);
+        targetBox.addItem ("Previous preset",         1 + MidiMapping::presetPrev);
+        targetBox.addItem ("A/B switch",              1 + MidiMapping::toggleAB);
+        targetBox.addItem ("Slot on/off...",          1 + MidiMapping::slotBypass);
+        targetBox.addItem ("Master volume (pedal)",   1 + MidiMapping::masterVolume);
+        targetBox.addItem ("Input gain (pedal)",      1 + MidiMapping::inputGain);
+        targetBox.addItem ("A/B mix (pedal)",         1 + MidiMapping::abMix);
+        targetBox.addItem ("Tap tempo",               1 + MidiMapping::tapTempo);
+        targetBox.setSelectedId (1 + MidiMapping::slotBypass, dontSendNotification);
+        targetBox.onChange = [this] { updateControls (true); };
+        addAndMakeVisible (targetBox);
+
+        for (int s = secInput; s <= secOutput; ++s)
+            sectionBox.addItem (Engine::sectionName (s), s + 1);
+
+        sectionBox.setSelectedId (secMidA + 1, dontSendNotification);
+        addAndMakeVisible (sectionBox);
+
+        number.setSliderStyle (Slider::IncDecButtons);
+        number.setRange (1.0, 64.0, 1.0);
+        number.setValue (1.0, dontSendNotification);
+        addAndMakeVisible (number);
+
+        follow.setButtonText ("Use CC value (0 = off, anything else = on)");
+        follow.setTooltip ("On: the footswitch LED and the effect stay in sync (MP-100 toggle mode sends 64 / 0). "
+                           "Off: every message from the switch flips the state / fires the action.");
+        addAndMakeVisible (follow);
+
+        learnBtn.onClick = [this]
+        {
+            if (engine.isLearning())
+            {
+                engine.cancelLearn();
+                return;
+            }
+
+            MidiMapping m;
+            m.target = targetBox.getSelectedId() - 1;
+            m.section = sectionBox.getSelectedId() - 1;
+            m.index = (int) number.getValue() - 1;
+            m.followValue = follow.getToggleState();
+            engine.beginLearn (m);
+        };
+        addAndMakeVisible (learnBtn);
+
+        removeBtn.onClick = [this] { engine.removeMapping (list.getSelectedRow()); list.updateContent(); list.repaint(); };
+        addAndMakeVisible (removeBtn);
+
+        info.setJustificationType (Justification::centredLeft);
+        addAndMakeVisible (info);
+
+        updateControls (true);
+        setSize (560, 440);
+        startTimerHz (10);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (10);
+        info.setBounds (r.removeFromBottom (24));
+        r.removeFromBottom (6);
+
+        auto row2 = r.removeFromBottom (28);
+        learnBtn.setBounds (row2.removeFromRight (120));
+        row2.removeFromRight (8);
+        follow.setBounds (row2);
+        r.removeFromBottom (6);
+
+        auto row1 = r.removeFromBottom (28);
+        targetBox.setBounds (row1.removeFromLeft (220));
+        row1.removeFromLeft (8);
+        sectionBox.setBounds (row1.removeFromLeft (110));
+        row1.removeFromLeft (8);
+        number.setBounds (row1.removeFromLeft (110));
+        r.removeFromBottom (10);
+
+        removeBtn.setBounds (r.removeFromBottom (26).removeFromRight (150));
+        r.removeFromBottom (6);
+        list.setBounds (r);
+    }
+
+private:
+    int getNumRows() override   { return (int) engine.mappings.size(); }
+
+    void paintListBoxItem (int row, Graphics& g, int w, int h, bool selected) override
+    {
+        if (selected)
+            g.fillAll (findColour (TextEditor::highlightColourId).withAlpha (0.5f));
+
+        if (isPositiveAndBelow (row, (int) engine.mappings.size()))
+        {
+            g.setColour (Colours::white);
+            g.setFont (FontOptions (14.0f));
+            g.drawText (engine.mappings[(size_t) row].describe(), 8, 0, w - 16, h, Justification::centredLeft);
+        }
+    }
+
+    void updateControls (bool resetFollow)
+    {
+        const int t = targetBox.getSelectedId() - 1;
+        sectionBox.setEnabled (t == MidiMapping::slotBypass);
+        number.setEnabled (t == MidiMapping::slotBypass || t == MidiMapping::presetSelect);
+        follow.setEnabled (t <= MidiMapping::slotBypass || t == MidiMapping::tapTempo);
+
+        if (resetFollow)
+            follow.setToggleState (t == MidiMapping::slotBypass || t == MidiMapping::toggleAB, dontSendNotification);
+    }
+
+    void timerCallback() override
+    {
+        const auto c = engine.changeCounter.load();
+
+        if (c != lastChange)
+        {
+            lastChange = c;
+            list.updateContent();
+            list.repaint();
+        }
+
+        learnBtn.setButtonText (engine.isLearning() ? "Waiting... (cancel)" : "Learn");
+        info.setText ("Last MIDI received: " + engine.lastMidiText(), dontSendNotification);
+    }
+
+    Engine& engine;
+    uint32 lastChange = 0xffffffff;
+    ListBox list;
+    ComboBox targetBox, sectionBox;
+    Slider number;
+    ToggleButton follow;
+    TextButton learnBtn { "Learn" }, removeBtn { "Remove selected" };
+    Label info;
+};
+
+//==============================================================================
+void MainComponent::launchDialog (Component* content, const String& title)
+{
+    DialogWindow::LaunchOptions o;
+    o.content.setOwned (content);
+    o.dialogTitle = title;
+    o.componentToCentreAround = this;
+    o.dialogBackgroundColour = brand::colours::background;
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar = true;
+    o.resizable = true;
+
+    if (auto* dw = o.launchAsync())
+    {
+        dw->setLookAndFeel (&getLookAndFeel());
+        dw->setAlwaysOnTop (engine.runningAsPlugin);
+        dialogs.emplace_back (dw);
+    }
+}
+
+MainComponent::MainComponent (Engine& e)
+    : engine (e),
+      inputView  (e, secInput,  [this] (const String& s) { setStatus (s); }),
+      aView      (e, secMidA,   [this] (const String& s) { setStatus (s); }),
+      bView      (e, secMidB,   [this] (const String& s) { setStatus (s); }),
+      outputView (e, secOutput, [this] (const String& s) { setStatus (s); })
+{
+    using namespace brand::colours;
+
+    inputView.setTitle ("Input");
+    outputView.setTitle ("Output");
+    inputView.setAccent (green);
+    aView.setAccent (royal);
+    bView.setAccent (purple);
+    outputView.setAccent (neon);
+
+    for (auto* b : { &audioBtn, &pluginsBtn, &midiBtn, &sessionBtn, &newBtn, &dupBtn, &renBtn, &delBtn, &upBtn, &downBtn, &abBtn })
+        addAndMakeVisible (b);
+
+    audioBtn.setVisible (showStandaloneAudioSettings != nullptr);
+    audioBtn.onClick   = [this] { showAudioSettings(); };
+    pluginsBtn.onClick = [this] { showPluginList(); };
+    midiBtn.onClick    = [this] { showMidiMap(); };
+    sessionBtn.onClick = [this] { showSessionMenu(); };
+    sessionBtn.setTooltip ("Save or open a session file (e.g. one per gig type). Inside a DAW, the project also saves everything.");
+
+    stereoBtn.setTooltip ("Off: input 1 (guitar) feeds both sides. On: inputs 1 and 2 as a stereo pair.");
+    stereoBtn.onClick = [this] { engine.stereoInput = stereoBtn.getToggleState(); };
+    addAndMakeVisible (stereoBtn);
+
+    auto setupDb = [this] (Slider& s, Label& l, double lo, double hi, std::atomic<float>& target)
+    {
+        s.setSliderStyle (Slider::LinearBar);
+        s.setRange (lo, hi, 0.1);
+        s.setTextValueSuffix (" dB");
+        s.setDoubleClickReturnValue (true, 0.0);
+        s.onValueChange = [&s, &target] { target = (float) s.getValue(); };
+        addAndMakeVisible (s);
+        l.setJustificationType (Justification::centredRight);
+        l.setColour (Label::textColourId, dim);
+        addAndMakeVisible (l);
+    };
+
+    setupDb (inGain, inLabel, -24.0, 24.0, engine.inputGainDb);
+    setupDb (master, masterLabel, -60.0, 6.0, engine.masterDb);
+
+    linkBtn.setClickingTogglesState (false);
+    linkBtn.setTooltip ("Ableton Link: follow the tempo of Ableton (or any Link app) on this computer or network");
+    linkBtn.onClick = [this] { engine.setLinkEnabled (! engine.isLinkEnabled()); };
+    addAndMakeVisible (linkBtn);
+
+    bpmSlider.setSliderStyle (Slider::LinearBar);
+    bpmSlider.setRange (20.0, 300.0, 0.1);
+    bpmSlider.setTextValueSuffix (" BPM");
+    bpmSlider.setTooltip ("Tempo for synced delays and modulation. Inside a DAW it follows the DAW.");
+    bpmSlider.onValueChange = [this] { engine.requestedBpm = bpmSlider.getValue(); };
+    addAndMakeVisible (bpmSlider);
+
+    tapBtn.setTooltip ("Tap tempo (also available as a MIDI map target for a footswitch)");
+    tapBtn.onClick = [this]
+    {
+        const double t = uiTapper.tap (Time::getMillisecondCounterHiRes() * 0.001);
+
+        if (t > 0.0)
+            engine.requestedBpm = t;
+    };
+    addAndMakeVisible (tapBtn);
+
+    tempoLabel.setJustificationType (Justification::centredRight);
+    tempoLabel.setColour (Label::textColourId, dim);
+    addAndMakeVisible (tempoLabel);
+
+    for (auto* l : { &cpuLabel, &latencyLabel })
+    {
+        l->setJustificationType (Justification::centredRight);
+        l->setColour (Label::textColourId, dim);
+        l->setFont (brand::ui (12.5f));
+        l->setBorderSize ({});
+        addAndMakeVisible (l);
+    }
+
+    latencyLabel.setTooltip ("Latency added by the plugins in the current signal path");
+    status.setJustificationType (Justification::centredLeft);
+    status.setColour (Label::textColourId, dim);
+    addAndMakeVisible (status);
+
+    presetBox.onChange = [this] { engine.selectPreset (presetBox.getSelectedId() - 1); };
+    addAndMakeVisible (presetBox);
+
+    modeBox.addItem ("Single chain (A only)", modeSingle + 1);
+    modeBox.addItem ("Parallel (A + B mixed)", modeParallel + 1);
+    modeBox.addItem ("A/B switch (one at a time)", modeAB + 1);
+    modeBox.onChange = [this]
+    {
+        if (auto* p = engine.viewedPreset())
+            p->mode = modeBox.getSelectedId() - 1;
+
+        ++engine.changeCounter;
+    };
+    addAndMakeVisible (modeBox);
+
+    mixSlider.setSliderStyle (Slider::LinearHorizontal);
+    mixSlider.setTextBoxStyle (Slider::NoTextBox, true, 0, 0);
+    mixSlider.setRange (0.0, 1.0, 0.01);
+    mixSlider.setDoubleClickReturnValue (true, 0.5);
+    mixSlider.setTooltip ("Left = only chain A, centre = both at full level, right = only chain B");
+    mixSlider.onValueChange = [this]
+    {
+        if (auto* p = engine.viewedPreset())
+            p->mix = (float) mixSlider.getValue();
+    };
+    addAndMakeVisible (mixSlider);
+    mixLabel.setColour (Label::textColourId, dim);
+    addAndMakeVisible (mixLabel);
+
+    abBtn.setTooltip ("Which chain is heard in A/B mode");
+    abBtn.onClick = [this]
+    {
+        if (auto* p = engine.viewedPreset())
+            p->bActive = ! p->bActive.load();
+
+        ++engine.changeCounter;
+    };
+
+    newBtn.onClick  = [this] { engine.addPreset ("Preset " + String ((int) engine.presets.size() + 1)); };
+    dupBtn.onClick  = [this] { engine.duplicatePreset (engine.pendingPreset.load()); };
+    delBtn.onClick  = [this] { engine.deletePreset (engine.pendingPreset.load()); };
+    upBtn.onClick   = [this] { engine.movePreset (engine.pendingPreset.load(), -1); };
+    downBtn.onClick = [this] { engine.movePreset (engine.pendingPreset.load(), 1); };
+    renBtn.onClick  = [this] { renameCurrentPreset(); };
+    upBtn.setTooltip ("Move preset earlier (changes its Program Change number)");
+    downBtn.setTooltip ("Move preset later (changes its Program Change number)");
+
+    for (auto* v : { &inputView, &aView, &bView, &outputView })
+        addAndMakeVisible (v);
+
+    setSize (1240, 760);
+    refreshAll();
+    startTimerHz (20);
+}
+
+MainComponent::~MainComponent()
+{
+    stopTimer();
+
+    // dialogs talk to the engine: close them with the editor
+    for (auto& d : dialogs)
+        if (auto* w = d.getComponent())
+            delete w;
+}
+
+void MainComponent::setStatus (const String& s)   { status.setText (s, dontSendNotification); }
+
+void MainComponent::showWarnings (const StringArray& warnings)
+{
+    setStatus ("Some plugins could not be loaded - see the message.");
+    auto* w = new AlertWindow ("GuitaRack", "Some things could not be restored:\n\n" + warnings.joinIntoString ("\n"),
+                               MessageBoxIconType::WarningIcon, this);
+    w->setLookAndFeel (&getLookAndFeel());
+    w->addButton ("OK", 1, KeyPress (KeyPress::returnKey));
+    w->enterModalState (true, nullptr, true);
+}
+
+void MainComponent::paint (Graphics& g)
+{
+    using namespace brand::colours;
+    g.fillAll (background);
+    brand::paintBackdrop (g, getLocalBounds());
+
+    // ---- header: cat + product name + lab wordmark --------------------------------
+    auto h = headerArea;
+    auto cat = brand::catImage();
+
+    if (cat.isValid())
+        g.drawImage (cat, h.removeFromLeft (h.getHeight()).reduced (2).toFloat(), RectanglePlacement::centred);
+
+    h.removeFromLeft (10);
+    auto nameArea = h.removeFromTop (h.getHeight() * 62 / 100).toFloat();
+    brand::drawGlowText (g, brand::productName, nameArea.withWidth (300.0f), brand::display (40.0f), text,
+                         Justification::bottomLeft, 0.5f);
+
+    g.setFont (brand::display (17.0f));
+    g.setColour (dim);
+    const String lab = String::fromUTF8 (brand::labWordmark);
+    g.drawText (lab, h.withWidth (130), Justification::centredLeft);
+    brand::drawGlowText (g, brand::tagline, h.withTrimmedLeft (128).withWidth (260).toFloat(), brand::ui (13.0f, true),
+                         neon, Justification::centredLeft, 0.4f);
+
+    // hand-drawn green line under the header, from the site
+    auto border = brand::borderImage();
+
+    if (border.isValid())
+    {
+        g.setOpacity (0.9f);
+        g.drawImage (border, Rectangle<float> (8.0f, (float) headerArea.getBottom() + 2.0f, (float) getWidth() - 16.0f, 12.0f),
+                     RectanglePlacement::stretchToFit);
+        g.setOpacity (1.0f);
+    }
+
+    // ---- meters -----------------------------------------------------------------------
+    auto drawMeter = [&g] (Rectangle<int> area, float level)
+    {
+        auto r = area.toFloat();
+        g.setColour (panelHi);
+        g.fillRoundedRectangle (r, 3.0f);
+        const float db = Decibels::gainToDecibels (level, -60.0f);
+        const float w = jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f) * r.getWidth();
+        g.setColour (level >= 1.0f ? red : (db > -6.0f ? amber : neon));
+        g.fillRoundedRectangle (r.withWidth (w), 3.0f);
+        g.setColour (line);
+        g.drawRoundedRectangle (r, 3.0f, 1.0f);
+    };
+
+    drawMeter (inMeterArea, inMeter);
+    drawMeter (outMeterArea, outMeter);
+
+    // ---- beat light: neon on the downbeat, green on other beats --------------------------
+    const double beat = engine.beatNow.load();
+    const double frac = beat - std::floor (beat);
+    const bool downbeat = ((int) std::floor (beat) % 4 + 4) % 4 == 0;
+    const bool running = beatStillTicks < 10;
+    auto light = beatArea.toFloat();
+
+    if (running && frac < 0.18)
+    {
+        const auto c = downbeat ? neon : green;
+        g.setColour (c.withAlpha (0.3f));
+        g.fillEllipse (light.expanded (4.0f));
+        g.setColour (c);
+    }
+    else
+    {
+        g.setColour (panelHi);
+    }
+
+    g.fillEllipse (light);
+    g.setColour (line);
+    g.drawEllipse (light, 1.0f);
+}
+
+void MainComponent::resized()
+{
+    auto r = getLocalBounds().reduced (12, 8);
+
+    // ---- header: logo on the left, levels on the right --------------------------------
+    headerArea = r.removeFromTop (60);
+    {
+        auto right = headerArea;
+        auto levels = right.removeFromRight (560).withSizeKeepingCentre (560, 28);
+        auto stats = levels.removeFromRight (110);
+        cpuLabel.setBounds (stats.removeFromTop (13));
+        latencyLabel.setBounds (stats);
+        levels.removeFromRight (8);
+        outMeterArea = levels.removeFromRight (70).reduced (0, 8);   levels.removeFromRight (6);
+        master.setBounds (levels.removeFromRight (110));
+        masterLabel.setBounds (levels.removeFromRight (58));
+        levels.removeFromRight (8);
+        inMeterArea = levels.removeFromRight (70).reduced (0, 8);    levels.removeFromRight (6);
+        inGain.setBounds (levels.removeFromRight (110));
+        inLabel.setBounds (levels.removeFromRight (30));
+        headerArea.setWidth (right.getWidth() - 560);
+    }
+
+    r.removeFromTop (18);   // hand-drawn divider
+
+    // ---- toolbar: setup buttons left, tempo right -----------------------------------
+    auto top = r.removeFromTop (30);
+
+    if (audioBtn.isVisible())
+    {
+        audioBtn.setBounds (top.removeFromLeft (110));
+        top.removeFromLeft (6);
+    }
+
+    pluginsBtn.setBounds (top.removeFromLeft (80));   top.removeFromLeft (6);
+    midiBtn.setBounds (top.removeFromLeft (90));      top.removeFromLeft (6);
+    sessionBtn.setBounds (top.removeFromLeft (84));   top.removeFromLeft (14);
+    stereoBtn.setBounds (top.removeFromLeft (120));
+
+    linkBtn.setBounds (top.removeFromRight (140));    top.removeFromRight (12);
+    beatArea = top.removeFromRight (14).withSizeKeepingCentre (14, 14);
+    top.removeFromRight (12);
+    tapBtn.setBounds (top.removeFromRight (50));      top.removeFromRight (6);
+    bpmSlider.setBounds (top.removeFromRight (130));  top.removeFromRight (6);
+    tempoLabel.setBounds (top.removeFromRight (120));
+
+    status.setBounds (r.removeFromBottom (24));
+    r.removeFromTop (10);
+
+    // ---- the three sections ------------------------------------------------------------
+    const int side = jmax (210, r.getWidth() * 23 / 100);
+    inputView.setBounds (r.removeFromLeft (side));
+    outputView.setBounds (r.removeFromRight (side));
+
+    auto mid = r.reduced (8, 0);
+    auto row1 = mid.removeFromTop (30);
+    for (auto* b : { &downBtn, &upBtn, &delBtn, &renBtn, &dupBtn, &newBtn })
+    {
+        b->setBounds (row1.removeFromRight (b == &renBtn || b == &delBtn ? 70 : 56));
+        row1.removeFromRight (4);
+    }
+    presetBox.setBounds (row1);
+
+    mid.removeFromTop (8);
+    auto row2 = mid.removeFromTop (28);
+    modeBox.setBounds (row2.removeFromLeft (240));
+    row2.removeFromLeft (12);
+    abBtn.setBounds (row2.withWidth (160));
+    mixLabel.setBounds (row2.removeFromLeft (74));
+    mixSlider.setBounds (row2);
+
+    mid.removeFromTop (8);
+    aView.setBounds (mid.removeFromLeft (mid.getWidth() / 2));
+    bView.setBounds (mid);
+}
+
+void MainComponent::timerCallback()
+{
+    using namespace brand::colours;
+
+    if (engine.pollLearn() && ! engine.mappings.empty())
+        setStatus ("Mapped:  " + engine.mappings.back().describe());
+
+    const auto c = engine.changeCounter.load();
+
+    if (c != lastChange)
+    {
+        lastChange = c;
+        refreshAll();
+    }
+
+    for (auto* v : { &inputView, &aView, &bView, &outputView })
+        v->refresh();
+
+    inMeter  = jmax (engine.inLevel.exchange (0.0f),  inMeter * 0.8f);
+    outMeter = jmax (engine.outLevel.exchange (0.0f), outMeter * 0.8f);
+    repaint (inMeterArea.expanded (2));
+    repaint (outMeterArea.expanded (2));
+
+    // ---- tempo ----------------------------------------------------------------------------
+    const bool fromHost = engine.tempoFromHost.load();
+
+    if (! bpmSlider.isMouseButtonDown())
+        bpmSlider.setValue (std::round (engine.bpm.load() * 10.0) / 10.0, dontSendNotification);
+
+    bpmSlider.setEnabled (! fromHost);
+    tapBtn.setEnabled (! fromHost);
+    tempoLabel.setText (fromHost ? "Tempo from DAW" : "Tempo", dontSendNotification);
+    linkBtn.setVisible (! engine.runningAsPlugin);
+
+    const bool linkOn = engine.isLinkEnabled();
+    const auto peers = linkOn ? (int) engine.link->numPeers() : 0;
+    linkBtn.setButtonText (! linkOn ? "Link: off" : (peers == 0 ? "Link: waiting..." : "Link: " + String (peers) + (peers == 1 ? " app" : " apps")));
+    linkBtn.setColour (TextButton::buttonColourId, linkOn ? (peers > 0 ? green.withAlpha (0.55f) : amber.withAlpha (0.45f)) : panelHi);
+
+    const double beatValue = engine.beatNow.load();
+    beatStillTicks = beatValue != lastBeatValue ? 0 : beatStillTicks + 1;
+    lastBeatValue = beatValue;
+
+    const int beatIndex = (int) std::floor (beatValue * 4.0) + (beatStillTicks == 10 ? 100000 : 0);
+
+    if (beatIndex != lastBeatShown)
+    {
+        lastBeatShown = beatIndex;
+        repaint (beatArea.expanded (6));
+    }
+
+    cpuLabel.setText ("CPU " + String (roundToInt (engine.cpuLoad.load() * 100.0f)) + "%", dontSendNotification);
+    const double ms = 1000.0 * engine.pathLatency.load() / jmax (1.0, engine.getSampleRate());
+    latencyLabel.setText ("Plugins +" + String (ms, 1) + " ms", dontSendNotification);
+    latencyLabel.setColour (Label::textColourId, ms > 5.0 ? amber : dim);
+}
+
+void MainComponent::refreshAll()
+{
+    StringArray names;
+
+    for (int i = 0; i < (int) engine.presets.size(); ++i)
+        names.add (String (i + 1) + "   " + engine.presets[(size_t) i]->name + "      (PC " + String (i) + ")");
+
+    if (names != presetNames)
+    {
+        presetNames = names;
+        presetBox.clear (dontSendNotification);
+
+        for (int i = 0; i < names.size(); ++i)
+            presetBox.addItem (names[i], i + 1);
+    }
+
+    presetBox.setSelectedId (engine.pendingPreset.load() + 1, dontSendNotification);
+
+    if (auto* p = engine.viewedPreset())
+    {
+        const int mode = p->mode.load();
+        modeBox.setSelectedId (mode + 1, dontSendNotification);
+
+        if (! mixSlider.isMouseButtonDown())
+            mixSlider.setValue (p->mix.load(), dontSendNotification);
+
+        mixSlider.setVisible (mode == modeParallel);
+        mixLabel.setVisible (mode == modeParallel);
+        abBtn.setVisible (mode == modeAB);
+
+        const bool b = p->bActive.load();
+        abBtn.setButtonText (b ? "Playing: chain B" : "Playing: chain A");
+
+        aView.setTitle (mode == modeAB && ! b ? "Chain A  (playing)" : "Chain A");
+        bView.setTitle (mode == modeSingle ? "Chain B  (off)"
+                                           : (mode == modeAB && b ? "Chain B  (playing)" : "Chain B"));
+        bView.setAlpha (mode == modeSingle ? 0.45f : 1.0f);
+    }
+
+    if (! inGain.isMouseButtonDown())
+        inGain.setValue (engine.inputGainDb.load(), dontSendNotification);
+
+    if (! master.isMouseButtonDown())
+        master.setValue (jmax (-60.0f, engine.masterDb.load()), dontSendNotification);
+
+    stereoBtn.setToggleState (engine.stereoInput.load(), dontSendNotification);
+    delBtn.setEnabled (engine.presets.size() > 1);
+}
+
+//==============================================================================
+void MainComponent::showAudioSettings()
+{
+    if (showStandaloneAudioSettings)
+        showStandaloneAudioSettings();
+}
+
+void MainComponent::showPluginList()
+{
+    auto* list = new PluginListComponent (engine.formatManager, engine.knownPlugins,
+                                          Engine::dataDir().getChildFile ("scan-crash-guard.txt"), nullptr, true);
+    list->setSize (760, 520);
+    launchDialog (list, "Plugins  (Options > Scan for new or updated VST3 plug-ins)");
+}
+
+void MainComponent::showMidiMap()   { launchDialog (new MidiMapPanel (engine), "MIDI map"); }
+
+void MainComponent::showSessionMenu()
+{
+    PopupMenu m;
+    m.addItem (1, "Save session as...");
+    m.addItem (2, "Open session...");
+    m.addSeparator();
+    m.addItem (3, "Import old GuitarRack app session", Engine::legacySessionFile().existsAsFile());
+
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&sessionBtn),
+                     [safe = Component::SafePointer<MainComponent> (this)] (int result)
+    {
+        if (safe == nullptr || result == 0)
+            return;
+
+        auto& self = *safe;
+
+        if (result == 3)
+        {
+            const auto warnings = self.engine.loadFromFile (Engine::legacySessionFile());
+            self.setStatus ("Imported the old GuitarRack session");
+
+            if (! warnings.isEmpty())
+                self.showWarnings (warnings);
+
+            return;
+        }
+
+        const bool saving = result == 1;
+        const auto folder = Engine::dataDir().getChildFile ("Sessions");
+        folder.createDirectory();
+
+        self.chooser = std::make_unique<FileChooser> (saving ? "Save GuitaRack session" : "Open GuitaRack session",
+                                                      folder, "*.guitarack");
+        const int flags = saving ? (FileBrowserComponent::saveMode | FileBrowserComponent::warnAboutOverwriting)
+                                 : FileBrowserComponent::openMode;
+
+        self.chooser->launchAsync (flags | FileBrowserComponent::canSelectFiles, [safe, saving] (const FileChooser& fc)
+        {
+            if (safe == nullptr)
+                return;
+
+            auto file = fc.getResult();
+
+            if (file == File())
+                return;
+
+            if (saving)
+            {
+                file = file.withFileExtension (".guitarack");
+                safe->setStatus (safe->engine.saveToFile (file) ? "Saved " + file.getFullPathName()
+                                                                : "Could not write " + file.getFullPathName());
+            }
+            else
+            {
+                const auto warnings = safe->engine.loadFromFile (file);
+                safe->setStatus ("Opened " + file.getFileName());
+
+                if (! warnings.isEmpty())
+                    safe->showWarnings (warnings);
+            }
+        });
+    });
+}
+
+void MainComponent::renameCurrentPreset()
+{
+    const int index = engine.pendingPreset.load();
+    auto* p = engine.viewedPreset();
+
+    if (p == nullptr)
+        return;
+
+    auto* w = new AlertWindow ("Rename preset", {}, MessageBoxIconType::NoIcon, this);
+    w->setLookAndFeel (&getLookAndFeel());
+    w->addTextEditor ("name", p->name);
+    w->addButton ("OK", 1, KeyPress (KeyPress::returnKey));
+    w->addButton ("Cancel", 0, KeyPress (KeyPress::escapeKey));
+
+    w->enterModalState (true, ModalCallbackFunction::create ([this, w, index] (int result)
+    {
+        if (result == 1)
+            engine.renamePreset (index, w->getTextEditorContents ("name").trim());
+    }), true);
+}
+
+} // namespace rack

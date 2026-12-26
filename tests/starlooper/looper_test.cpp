@@ -1,0 +1,327 @@
+#include <juce_audio_utils/juce_audio_utils.h>
+#include <cmath>
+#include <functional>
+#include <iostream>
+#define private public
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+#undef private
+using namespace juce;
+using namespace looper;
+
+static int failures = 0;
+#define CHECK(cond, msg) do { if (cond) std::cout << "  ok   " << msg << "\n"; else { std::cout << "  FAIL " << msg << "  (" #cond ")\n"; ++failures; } } while (0)
+
+constexpr double SR = 48000.0;
+constexpr int BS = 256;
+
+struct Rig
+{
+    Engine e;
+    Settings s;
+    double hostBpm = 0, ppq = 0; bool playing = false;
+    std::function<float (int64)> in = [] (int64) { return 0.0f; };
+    std::vector<float> outL;      // last run's output
+    Rig() { e.prepare (SR, BS); s.dryThrough = false; }
+
+    void run (int64 samples)
+    {
+        outL.clear();
+        AudioBuffer<float> b (2, BS);
+        for (int64 done = 0; done < samples; done += BS)
+        {
+            for (int i = 0; i < BS; ++i)
+            {
+                const float v = in (e.now + i);
+                b.setSample (0, i, v); b.setSample (1, i, v);
+            }
+            e.process (b, 2, nullptr, s, hostBpm, ppq, playing);
+            if (playing) ppq += BS / SR * hostBpm / 60.0;
+            for (int i = 0; i < BS; ++i) outL.push_back (b.getSample (0, i));
+        }
+    }
+    void press (int k, Command c) { e.post (k, c); }
+    Engine::Track& T (int k) { return e.tracks[(size_t) k]; }
+};
+
+static float sig (int64 t) { return 0.3f * std::sin ((float) t * 0.01f) + 0.0001f * (float) (t % 1000); }
+
+int main()
+{
+    ScopedJuceInitialiser_GUI gui;
+
+    std::cout << "First loop, playback, tempo guess\n";
+    {
+        Rig r; r.in = sig;
+        r.press (0, cmdRecPlay); r.run (BS);
+        CHECK (r.e.getState (0) == State::recording, "REC starts recording");
+        r.run (2 * 48000 - BS);
+        r.press (0, cmdRecPlay); r.run (BS);
+        CHECK (r.e.getState (0) == State::playing, "second press: playing");
+        const int L = r.e.getLength (0);
+        CHECK (L == 96000, "length = time between presses (" + std::to_string (L) + ")");
+        CHECK (std::abs (r.e.loopBpm - 120.0) < 0.5, "tempo guessed as 120 BPM (" + std::to_string (r.e.loopBpm) + ")");
+
+        // recorded content == input
+        bool same = true; const int64 st = r.T (0).recStart;
+        for (int i = 0; i < L; i += 997) same &= std::abs (r.e.sample (0, 0, i) - sig (st + i)) < 1e-6f;
+        CHECK (same, "loop holds what was played");
+
+        // playback (input silent now): output = loop sample at position (away from the seam fade)
+        r.in = [] (int64) { return 0.0f; };
+        const int64 t0 = r.e.now; r.run (48000);
+        bool play = true;
+        for (int i = 1000; i < 40000; i += 113)
+        {
+            const int64 t = t0 + i; const int pos = (int) ((t - r.T (0).origin) % L);
+            if (pos < 200 || pos > L - 200) continue;
+            play &= std::abs (r.outL[(size_t) i] - r.e.sample (0, 0, pos)) < 1e-5f;
+        }
+        CHECK (play, "plays back in time with its origin");
+
+        std::cout << "Reverse\n";
+        r.s.track[0].reverse = true;
+        const int64 t1 = r.e.now; r.run (48000);
+        bool rev = true;
+        for (int i = 1000; i < 40000; i += 113)
+        {
+            const int64 t = t1 + i; const int pos = (int) ((t - r.T (0).origin) % L);
+            if (pos < 200 || pos > L - 200) continue;
+            rev &= std::abs (r.outL[(size_t) i] - r.e.sample (0, 0, L - 1 - pos)) < 1e-5f;
+        }
+        CHECK (rev, "reverse plays the loop backwards");
+        r.s.track[0].reverse = false;
+
+        std::cout << "Overdub, undo, redo (also in reverse)\n";
+        std::vector<float> before (L); for (int i = 0; i < L; ++i) before[(size_t) i] = r.e.sample (0, 0, i);
+        r.in = [] (int64) { return 0.1f; };
+        r.press (0, cmdRecPlay); r.run (BS);
+        CHECK (r.e.getState (0) == State::overdubbing, "press while playing: overdub");
+        r.run (L + 1000);
+        r.press (0, cmdRecPlay); r.run (BS);
+        r.in = [] (int64) { return 0.0f; };
+        CHECK (r.e.getState (0) == State::playing, "press again: back to play");
+        bool dub = true; for (int i = 0; i < L; i += 501) dub &= std::abs (r.e.sample (0, 0, i) - before[(size_t) i]) > 0.09f;
+        CHECK (dub, "overdub added to the whole loop");
+        r.press (0, cmdUndoRedo); r.run (BS);
+        bool und = true; for (int i = 0; i < L; i += 501) und &= std::abs (r.e.sample (0, 0, i) - before[(size_t) i]) < 1e-6f;
+        CHECK (und, "UNDO restores the loop exactly");
+        r.press (0, cmdUndoRedo); r.run (BS);
+        bool red = true; for (int i = 0; i < L; i += 501) red &= std::abs (r.e.sample (0, 0, i) - before[(size_t) i] - 0.1f) < 1e-3f || std::abs (r.e.sample (0, 0, i) - before[(size_t) i] - 0.2f) < 1e-3f;
+        CHECK (red, "REDO brings the overdub back");
+        r.press (0, cmdUndo); r.run (BS);
+
+        // short overdub in reverse, then undo straight away (copy not finished yet)
+        r.s.track[0].reverse = true;
+        r.in = [] (int64) { return 0.25f; };
+        r.press (0, cmdRecPlay); r.run (12000);
+        r.press (0, cmdUndo); r.run (BS);
+        r.in = [] (int64) { return 0.0f; };
+        bool und2 = true; for (int i = 0; i < L; i += 37) und2 &= std::abs (r.e.sample (0, 0, i) - before[(size_t) i]) < 1e-6f;
+        CHECK (und2, "UNDO in the middle of a reverse overdub restores everything");
+        r.s.track[0].reverse = false;
+
+        std::cout << "Second loop: Auto length = whole master loops\n";
+        r.in = sig;
+        r.press (1, cmdRecPlay); r.run (BS);
+        const auto st1 = r.e.getState (1);
+        CHECK (st1 == State::recording || st1 == State::armed, "loop 2 records (or waits for the bar)");
+        r.run (48000 * 2);  // wait for the bar if quantized
+        r.run ((int64) (1.3 * L));
+        r.press (1, cmdRecPlay); r.run (BS);
+        CHECK (r.e.getState (1) == State::finishing, "keeps recording to complete the loop");
+        r.run (2 * L);
+        CHECK (r.e.getState (1) == State::playing && r.e.getLength (1) == 2 * L,
+               "loop 2 = exactly 2x loop 1 (" + std::to_string (r.e.getLength (1)) + ")");
+        // tracks are phase aligned: loop 2 started on a loop-1 boundary
+        CHECK ((r.T (1).origin - r.T (0).origin) % L == 0, "loop 2 starts on loop 1's bar line");
+
+        std::cout << "Stop modes\n";
+        r.press (1, cmdStop); r.run (2000);
+        CHECK (r.e.getState (1) == State::stopped, "immediate stop");
+        r.s.track[0].stopMode = stopLoopEnd;
+        r.press (0, cmdStop); r.run (BS);
+        CHECK (r.e.getState (0) == State::playing && r.e.status[0].stopAtEnd.load(), "loop-end stop waits");
+        r.run (L + BS);
+        CHECK (r.e.getState (0) == State::stopped, "...and stops at the end of the loop");
+        r.s.track[0].stopMode = stopFadeOut; r.s.fadeSeconds = 0.5f;
+        r.press (0, cmdRecPlay); r.run (BS);
+        CHECK (r.e.getState (0) == State::playing, "PLAY restarts a stopped loop");
+        r.run (5000);
+        r.press (0, cmdStop); r.run (12000);
+        CHECK (r.e.getState (0) == State::playing && r.T (0).gain < 0.9f, "fade-out is fading");
+        r.run (20000);
+        CHECK (r.e.getState (0) == State::stopped, "fade-out ends stopped");
+    }
+
+    std::cout << "Serial mode: switch at loop end\n";
+    {
+        Rig r; r.in = sig; r.s.playMode = modeSerial; r.s.switchMode = switchLoopEnd;
+        r.press (0, cmdRecPlay); r.run (BS); r.run (96000 - BS); r.press (0, cmdRecPlay); r.run (BS);
+        r.press (1, cmdRecPlay); r.run (96000 * 3);           // waits for bar, records
+        r.press (1, cmdRecPlay); r.run (96000 * 2);
+        CHECK (r.e.getState (1) == State::playing && r.e.getState (0) == State::stopped, "recording loop 2 stops loop 1 (serial)");
+        const int L1 = r.e.getLength (1);
+        r.press (0, cmdRecPlay); r.run (BS);
+        CHECK (r.e.getState (0) == State::waiting && r.e.getState (1) == State::playing, "loop 1 waits for loop 2 to finish");
+        r.run (L1 + BS);
+        CHECK (r.e.getState (0) == State::playing && r.e.getState (1) == State::stopped, "switched at loop end");
+
+        r.s.switchMode = switchImmediate;
+        r.press (1, cmdRecPlay); r.run (BS * 2);
+        CHECK (r.e.getState (1) == State::playing && r.e.getState (0) == State::stopped, "immediate switch");
+    }
+
+    std::cout << "Chain mode\n";
+    {
+        Rig r; r.in = sig; r.s.playMode = modeParallel;
+        for (int k = 0; k < 2; ++k)
+        {
+            r.press (k, cmdRecPlay); r.run (BS); r.run (48000 * 3);
+            r.press (k, cmdRecPlay); r.run (48000 * 4);
+        }
+        r.press (-1, cmdAllStartStop); r.run (BS);
+        CHECK (r.e.getState (0) == State::stopped && r.e.getState (1) == State::stopped, "ALL STOP");
+        r.s.playMode = modeChain; r.s.track[0].repeats = 2; r.s.track[1].repeats = 1;
+        r.press (-1, cmdAllStartStop); r.run (BS);
+        CHECK (r.e.getState (0) == State::playing && r.e.getState (1) == State::stopped, "chain starts with loop 1");
+        const int L0 = r.e.getLength (0), L1 = r.e.getLength (1);
+        r.run (L0 + 1000);
+        CHECK (r.e.getState (0) == State::playing, "loop 1 plays its 2 repeats");
+        r.run (L0);
+        CHECK (r.e.getState (1) == State::playing && r.e.getState (0) == State::stopped, "then hands over to loop 2");
+        r.run (L1);
+        CHECK (r.e.getState (0) == State::playing && r.e.getState (1) == State::stopped, "and back to loop 1");
+    }
+
+    std::cout << "DAW tempo: fixed bars, one-shot, quantized start\n";
+    {
+        Rig r; r.in = sig; r.hostBpm = 120; r.playing = true; r.ppq = 0.5;   // half a beat into the bar
+        r.s.track[0].measure = meas1;
+        r.press (0, cmdRecPlay); r.run (BS);
+        CHECK (r.e.getState (0) == State::armed, "waits for the next bar");
+        r.run (96000);
+        CHECK (r.e.getState (0) == State::finishing, "records from the bar line, 1 bar long");
+        const double barStartPpq = 4.0;
+        const int64 expectStart = (int64) std::llround ((barStartPpq - 0.5) * 24000.0);
+        CHECK (std::abs (r.T (0).recStart - expectStart) <= 1, "recording starts exactly on the bar");
+        r.run (96000);
+        std::cout << "     state " << stateName (r.e.getState (0)) << " len " << r.e.getLength (0) << "\n";
+        CHECK (r.e.getState (0) == State::playing && r.e.getLength (0) == 96000, "1 bar @120 = 96000 samples, stops by itself");
+
+        r.s.track[1].oneShot = true;
+        r.press (1, cmdRecPlay); r.run (96000 * 2);
+        r.press (1, cmdRecPlay); r.run (96000 * 5);
+        std::cout << "     state1 " << stateName (r.e.getState (1)) << " len " << r.e.getLength (1) << "\n";
+        CHECK (r.e.getState (1) == State::stopped, "one-shot plays once and stops");
+        r.press (1, cmdRecPlay); r.run (BS);
+        CHECK (r.e.getState (1) == State::waiting || r.e.getState (1) == State::playing, "one-shot triggered again");
+    }
+
+    std::cout << "Plugin: footswitch params, MIDI learn, presets, state\n";
+    {
+        StarLooperProcessor p;
+        p.setPlayConfigDetails (2, 2, SR, BS);
+        p.prepareToPlay (SR, BS);
+        AudioBuffer<float> b (2, BS); MidiBuffer m;
+        auto block = [&] { b.clear(); p.processBlock (b, m); m.clear(); };
+
+        auto* trig = p.params.getParameter (id::track (0, id::trigRecPlay));
+        trig->setValueNotifyingHost (1.0f); block();
+        CHECK (p.engine.getState (0) == State::recording, "footswitch parameter (toggle on) = REC");
+        trig->setValueNotifyingHost (0.0f); block();
+        CHECK (p.engine.getState (0) == State::empty, "toggle off = second press (cancelled: too short)");
+
+        p.learn (1 * 4 + 0); m.addEvent (MidiMessage::controllerEvent (1, 20, 127), 0); block();
+        CHECK (p.getMapping (4) >= 0 && p.learning() < 0, "MIDI learn: CC 20 -> loop 2 REC/PLAY");
+        m.addEvent (MidiMessage::controllerEvent (1, 20, 0), 0); block();
+        CHECK (p.engine.getState (1) == State::recording, "CC 20 triggers loop 2");
+        m.addEvent (MidiMessage::programChange (1, 3), 0); block();
+        p.learn (StarLooperProcessor::actNext); m.addEvent (MidiMessage::programChange (1, 5), 0); block();
+
+        // presets
+        p.params.getParameter (id::playMode)->setValueNotifyingHost (1.0f);          // Chain
+        p.params.getParameter (id::track (2, "reverse"))->setValueNotifyingHost (1.0f);
+        CHECK (p.presets.save ("zz test"), "save preset");
+        p.params.getParameter (id::playMode)->setValueNotifyingHost (0.0f);
+        p.params.getParameter (id::track (2, "reverse"))->setValueNotifyingHost (0.0f);
+        CHECK (p.presets.load ("zz test"), "load preset");
+        CHECK (p.params.getRawParameterValue (id::playMode)->load() == 2.0f
+               && p.params.getRawParameterValue (id::track (2, "reverse"))->load() > 0.5f, "preset restores play mode + reverse");
+        CHECK (p.engine.getState (1) == State::recording, "loading a preset keeps the recorded loops going");
+        CHECK (p.presets.names().size() >= 6, "factory presets present (" + std::to_string (p.presets.names().size()) + ")");
+
+        m.addEvent (MidiMessage::programChange (1, 5), 0); block();
+        Thread::sleep (10); p.timerCallback();
+        CHECK (p.presets.current() != "zz test", "learned PC -> next preset (" + p.presets.current().toStdString() + ")");
+
+        MemoryBlock mb; p.getStateInformation (mb);
+        StarLooperProcessor q; q.setStateInformation (mb.getData(), (int) mb.getSize());
+        CHECK (q.getMapping (4) == p.getMapping (4) && q.getMapping (StarLooperProcessor::actNext) >= 0, "MIDI map saved with the project");
+        CHECK (q.params.getRawParameterValue (id::playMode)->load() == p.params.getRawParameterValue (id::playMode)->load(), "settings saved with the project");
+        p.presets.remove ("zz test");
+
+        std::cout << "Hold STOP to clear\n";
+        {
+            StarLooperProcessor h; h.setPlayConfigDetails (2, 2, SR, BS); h.prepareToPlay (SR, BS);
+            AudioBuffer<float> hb (2, BS); MidiBuffer hm;
+            auto run = [&] (double secs) { for (int i = 0; i < (int) (secs * SR / BS); ++i) { for (int s2 = 0; s2 < BS; ++s2) { hb.setSample (0, s2, 0.3f); hb.setSample (1, s2, 0.3f); } h.processBlock (hb, hm); hm.clear(); } };
+            auto setP = [&] (const String& pid, float v) { auto* q = h.params.getParameter (pid); q->setValueNotifyingHost (q->convertTo0to1 (v)); };
+            setP (id::fsMode, 1);                                   // press only (momentary switches)
+            auto record = [&] (int k) { h.engine.post (k, cmdRecPlay); run (1.0); h.engine.post (k, cmdRecPlay); run (0.2); };
+            record (0); record (1);
+            CHECK (h.engine.getState (0) == State::playing, "loop 1 playing");
+            h.learn (1); hm.addEvent (MidiMessage::controllerEvent (1, 21, 127), 0); run (0.02);
+            hm.addEvent (MidiMessage::controllerEvent (1, 21, 0), 0); run (0.02);      // finish learning (release)
+            CHECK (h.getMapping (1) >= 0, "STOP 1 learned (CC 21)");
+            h.engine.post (0, cmdRecPlay); run (0.05);
+            if (h.engine.getState (0) == State::overdubbing) { h.engine.post (0, cmdRecPlay); run (0.05); }
+            hm.addEvent (MidiMessage::controllerEvent (1, 21, 127), 0); run (0.3);
+            hm.addEvent (MidiMessage::controllerEvent (1, 21, 0), 0); run (2.0);
+            CHECK (h.engine.getState (0) == State::stopped, "short press: just stops");
+            hm.addEvent (MidiMessage::controllerEvent (1, 21, 127), 0); run (1.0);
+            CHECK (h.engine.getState (0) == State::stopped, "still holding (1.0 s < 1.5 s): not cleared yet");
+            run (0.6);
+            CHECK (h.engine.getState (0) == State::empty, "held 1.6 s: loop 1 cleared");
+            CHECK (h.engine.getState (1) == State::playing, "loop 2 untouched");
+            hm.addEvent (MidiMessage::controllerEvent (1, 21, 0), 0); run (0.1);
+
+            // ALL START/STOP held via its footswitch parameter (Ableton MIDI Map)
+            record (0);
+            auto* all = h.params.getParameter (id::allStartStop);
+            all->setValueNotifyingHost (1.0f); run (1.7); all->setValueNotifyingHost (0.0f); run (0.05);
+            CHECK (h.engine.getState (0) == State::empty && h.engine.getState (1) == State::empty, "hold ALL START/STOP: everything cleared");
+
+            // turned off
+            record (0); setP (id::holdClear, 0);
+            hm.addEvent (MidiMessage::controllerEvent (1, 21, 127), 0); run (2.0); hm.addEvent (MidiMessage::controllerEvent (1, 21, 0), 0); run (0.05);
+            CHECK (h.engine.getState (0) == State::stopped, "hold-to-clear off: only stops");
+            setP (id::holdClear, 1);
+
+            // latching switches can't be held: nothing is cleared
+            setP (id::fsMode, 0); h.engine.post (0, cmdRecPlay); run (0.05);
+            hm.addEvent (MidiMessage::controllerEvent (1, 21, 127), 0); run (2.0);
+            CHECK (h.engine.getState (0) == State::stopped, "'Every change' mode: a toggle switch never clears");
+
+            // notes always report release
+            h.learn (StarLooperProcessor::actAll); hm.addEvent (MidiMessage::noteOn (1, 40, 1.0f), 0); run (0.02); hm.addEvent (MidiMessage::noteOff (1, 40), 0); run (0.02);
+            hm.addEvent (MidiMessage::noteOn (1, 40, 1.0f), 0); run (1.7); hm.addEvent (MidiMessage::noteOff (1, 40), 0); run (0.05);
+            CHECK (h.engine.getState (0) == State::empty, "note held on ALL: cleared");
+        }
+
+        // UI snapshot
+        std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+        for (int i = 0; i < 60; ++i) { block(); }
+        p.engine.post (1, cmdRecPlay);  // finish loop 2
+        for (int i = 0; i < 800; ++i) { for (int s = 0; s < BS; ++s) b.setSample (0, s, 0.3f * std::sin (s * 0.05f)); p.processBlock (b, m); }
+        p.engine.post (0, cmdRecPlay); for (int i = 0; i < 300; ++i) { for (int s = 0; s < BS; ++s) b.setSample (0, s, 0.2f * std::sin (s * 0.03f)); p.processBlock (b, m); }
+        p.params.getParameter (id::playMode)->setValueNotifyingHost (0.0f);
+        dynamic_cast<StarLooperEditor*> (ed.get())->timerCallback();
+        auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+        File::getSpecialLocation (File::tempDirectory).getChildFile ("starlooper.png").deleteFile();
+        FileOutputStream os (File::getSpecialLocation (File::tempDirectory).getChildFile ("starlooper.png")); PNGImageFormat().writeImageToStream (img, os);
+    }
+
+    std::cout << (failures == 0 ? "ALL PASSED\n" : "FAILURES: " + std::to_string (failures) + "\n");
+    return failures;
+}
