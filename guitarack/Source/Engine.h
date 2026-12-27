@@ -187,6 +187,7 @@ public:
     std::atomic<bool>  stereoInput { false };
     std::atomic<float> inLevel { 0.0f }, outLevel { 0.0f };
     std::atomic<uint32> changeCounter { 0 };
+    std::atomic<int>    pendingSteps { 0 };             // next/previous presses waiting for the audio thread
     std::atomic<float> cpuLoad { 0.0f };            // set by the plugin wrapper
     std::atomic<int>   pathLatency { 0 };           // samples, current signal path
     std::atomic<bool>  tempoFromHost { false };     // true inside a DAW that reports a tempo
@@ -228,6 +229,8 @@ public:
     void   openEditor (Slot&);
 
     void selectPreset (int index);
+    void programChangeFromHost (int program);           // how a VST3 host delivers a Program Change
+    void stepPreset (int delta);                        // next/previous, wrapping round
     void addPreset (const String& name);
     void duplicatePreset (int index);
     void deletePreset (int index);

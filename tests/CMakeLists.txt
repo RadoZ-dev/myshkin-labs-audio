@@ -14,6 +14,15 @@ target_link_libraries(RackTest PRIVATE juce::juce_audio_utils LinkSession Myshki
 add_dependencies(RackTest StarLooper_VST3 TheDouble_VST3)
 add_test(NAME guitarack COMMAND RackTest)
 
+# GuitaRack.vst3 loaded the way a DAW does: Program Changes, mapped CCs, preset parameters, project recall
+juce_add_console_app(RackHostTest VERSION 1.0.0)
+target_sources(RackHostTest PRIVATE guitarack/host_test.cpp)
+target_compile_definitions(RackHostTest PRIVATE ${TEST_DEFS} JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1
+    GUITARACK_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:GuitaRack_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
+target_link_libraries(RackHostTest PRIVATE juce::juce_audio_utils)
+add_dependencies(RackHostTest GuitaRack_VST3)
+add_test(NAME guitarack-in-a-daw COMMAND RackHostTest)
+
 # StarLooper: engine (lengths, overdub, undo, reverse, serial/chain, quantize) + plugin (footswitches, presets, hold to clear)
 juce_add_console_app(LooperTest VERSION 1.0.0)
 target_sources(LooperTest PRIVATE starlooper/looper_test.cpp ${ROOT}/starlooper/Source/LooperEngine.cpp

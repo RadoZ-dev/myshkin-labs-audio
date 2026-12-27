@@ -10,10 +10,14 @@ GuitaRackProcessor::GuitaRackProcessor()
                         .withOutput ("Output", AudioChannelSet::stereo(), true))
 {
     engine.runningAsPlugin = ! JUCEApplicationBase::isStandaloneApp();
+    addParameter (nextParam = new AudioParameterBool (ParameterID { "presetNext", 1 }, "Next preset", false));
+    addParameter (prevParam = new AudioParameterBool (ParameterID { "presetPrev", 1 }, "Previous preset", false));
+    startTimer (50);
 }
 
 GuitaRackProcessor::~GuitaRackProcessor()
 {
+    stopTimer();
     engine.closeAllPluginWindows();
 }
 
@@ -35,8 +39,49 @@ void GuitaRackProcessor::releaseResources()
     engine.release();
 }
 
+//==============================================================================
+int GuitaRackProcessor::getCurrentProgram()
+{
+    return jlimit (0, getNumPrograms() - 1, engine.pendingPreset.load());
+}
+
+void GuitaRackProcessor::setCurrentProgram (int index)
+{
+    engine.programChangeFromHost (index);
+}
+
+const String GuitaRackProcessor::getProgramName (int index)
+{
+    if (isPositiveAndBelow (index, (int) engine.presets.size()))
+        return engine.presets[(size_t) index]->name;
+
+    return "(no preset " + String (index + 1) + ")";
+}
+
+void GuitaRackProcessor::timerCallback()
+{
+    const int now = getCurrentProgram();
+
+    if (now != reportedProgram)
+    {
+        reportedProgram = now;
+        updateHostDisplay (ChangeDetails().withProgramChanged (true));
+    }
+}
+
+//==============================================================================
 void GuitaRackProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
 {
+    auto pressed = [] (AudioParameterBool& p, bool& last)
+    {
+        const bool on = p.get(), hit = on && ! last;
+        last = on;
+        return hit;
+    };
+
+    if (pressed (*nextParam, lastNext))  engine.stepPreset (1);
+    if (pressed (*prevParam, lastPrev))  engine.stepPreset (-1);
+
     {
         AudioProcessLoadMeasurer::ScopedTimer timer (loadMeasurer, buffer.getNumSamples());
         engine.process (buffer, getTotalNumInputChannels(), getTotalNumOutputChannels(), midi, getPlayHead());

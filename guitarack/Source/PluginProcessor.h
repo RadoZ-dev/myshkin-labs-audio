@@ -7,7 +7,8 @@ namespace rack
 
 // GuitaRack as an audio plugin. The same class runs inside Ableton (VST3)
 // and inside the standalone app (JUCE's standalone wrapper owns the audio device).
-class GuitaRackProcessor final : public AudioProcessor
+class GuitaRackProcessor final : public AudioProcessor,
+                                 private Timer
 {
 public:
     GuitaRackProcessor();
@@ -28,10 +29,13 @@ public:
     bool isMidiEffect() const override                  { return false; }
     double getTailLengthSeconds() const override        { return 0.0; }
 
-    int getNumPrograms() override                       { return 1; }
-    int getCurrentProgram() override                    { return 0; }
-    void setCurrentProgram (int) override               {}
-    const String getProgramName (int) override          { return {}; }
+    // VST3 has no Program Change message: a DAW can only deliver one through the plugin's program
+    // list, and only if there's more than one program. The list's length has to stay fixed, so it
+    // always covers PC 0-127, whatever the number of presets.
+    int getNumPrograms() override                       { return 128; }
+    int getCurrentProgram() override;
+    void setCurrentProgram (int) override;
+    const String getProgramName (int) override;
     void changeProgramName (int, const String&) override {}
 
     void getStateInformation (MemoryBlock&) override;
@@ -45,6 +49,14 @@ public:
     Engine engine;
 
 private:
+    void timerCallback() override;                      // tells the DAW when the preset changed in here
+
+    // triggers a DAW can MIDI-learn or put on a macro, for controllers it won't pass on
+    AudioParameterBool* nextParam = nullptr;
+    AudioParameterBool* prevParam = nullptr;
+    bool lastNext = true, lastPrev = true;               // a project saved with one held down mustn't step on loading
+    int reportedProgram = 0;
+
     AudioProcessLoadMeasurer loadMeasurer;
     StringArray restoreWarnings;
 

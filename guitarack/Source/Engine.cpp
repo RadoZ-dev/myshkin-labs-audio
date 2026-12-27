@@ -726,6 +726,17 @@ void Engine::selectPreset (int index)
     ++changeCounter;
 }
 
+void Engine::programChangeFromHost (int program)
+{
+    lastMidi = (1 << 16) | (jlimit (0, 127, program) << 8);
+    selectPreset (program);
+}
+
+void Engine::stepPreset (int delta)
+{
+    pendingSteps += delta;              // done in process(), where the preset list can't change under us
+}
+
 void Engine::addPreset (const String& name)
 {
     auto p = std::make_unique<Preset>();
@@ -1059,6 +1070,13 @@ void Engine::process (AudioBuffer<float>& io, int numIn, int numOut, MidiBuffer&
     audioTimeSec = (double) blockStart / sampleRate;
 
     forwardMidi.clear();
+
+    if (const int steps = pendingSteps.exchange (0); steps != 0)
+    {
+        const int n = (int) presets.size();
+        pendingPreset = (((jlimit (0, n - 1, pendingPreset.load()) + steps) % n) + n) % n;
+        ++changeCounter;
+    }
 
     for (const auto meta : midi)
         if (! handleMidiOnAudioThread (meta.getMessage()))

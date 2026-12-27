@@ -22,21 +22,50 @@ cmake -B build
 cmake --build build --config Release --target GuitaRack_All
 ```
 
-Results: `build\guitarack\GuitaRack_artefacts\Release\Standalone\GuitaRack.exe` and `...\VST3\GuitaRack.vst3` → copy the whole `.vst3` folder to `C:\Program Files\Common Files\VST3\`, then rescan plugins in Ableton.
+Results: `build\guitarack\GuitaRack_artefacts\Release\Standalone\GuitaRack.exe` and `...\VST3\GuitaRack.vst3` → copy the whole `.vst3` folder to `C:\Program Files\Common Files\VST3\`, then rescan plugins in your DAW.
 
 ## In Ableton (plugin)
 
 1. **Audio track** with GuitaRack on it. Input: your interface, channels **1/2** if you want
    guitar (1) + mic (2), or just **1** for guitar only. Monitor: **In**.
 2. **MP-100**: make a MIDI track with input = MP-100, set **MIDI To** = the GuitaRack track,
-   then pick GuitaRack in the second box. Footswitches, Program Changes and expression
-   pedals then work exactly as in the app (MIDI map, MIDI learn).
+   then pick GuitaRack in the second box. Set the MP-100's switches to send **CC**, not PC:
+   Live is reported not to pass Program Changes to VST3 plugins. See *Presets from a DAW* below.
 3. **Tempo** follows Ableton automatically. While Ableton plays, delays and sequencing lock to
    its bars; when it's stopped, GuitaRack keeps running at Ableton's tempo. No Link needed.
 4. Everything (presets, plugins and their settings, MIDI map) is saved **in the Ableton project**.
 
 The header shows how much latency the hosted plugins add (`Plugins +x ms`, amber above 5 ms) –
 handy for spotting a look-ahead limiter or similar in the chain.
+
+## Presets from a DAW (0.3.2)
+
+VST3 has no Program Change message. The DAW has to translate each one into the plugin's
+**Program** parameter, and not every DAW does. Control Changes do get through, so
+**CC is the dependable way to switch presets inside a DAW**:
+
+1. On the MP-100, set the switch to **CC** instead of PC (its KEY settings), one CC number per switch.
+2. In GuitaRack open **MIDI map**, choose *Select preset number...* (or *Next / Previous preset*),
+   leave *Use CC value* off, press **Learn**, then press the switch.
+
+The bottom line of the MIDI map shows the last MIDI message received. If it doesn't move when you
+press a switch, the MIDI isn't reaching the plugin and the routing below is the thing to check.
+
+**Reaper**
+- Set the GuitaRack track's input to the MP-100, arm it and turn monitoring on. If that track's
+  input is your guitar, make a second track for the MP-100 (armed, monitoring on) and add a MIDI
+  send from it to the GuitaRack track.
+- Program Changes: in the FX window touch the **Program** parameter, then **+** > the option that
+  links it to MIDI program change, and pick the MP-100's channel.
+
+**Cubase**
+- Put GuitaRack on the audio track. Add a **MIDI track** with input = MP-100 and output = GuitaRack
+  (it shows up in the output list once it's inserted). Turn on **Monitor** on both tracks.
+- Some Cubase versions are reported to send every Program Change as 0. If the MP-100 always lands
+  on the first preset, use CC.
+
+**Program**, **Next preset** and **Previous preset** are also ordinary plugin parameters, so they can
+be automated or put on a macro / quick control.
 
 ## Standalone app
 
@@ -55,7 +84,8 @@ The scanned plugin list is shared by the app and every plugin instance
 
 ## Harley Benton MP-100
 
-- **Program Change N selects preset N+1** (PC 0 = first preset).
+- **Program Change N selects preset N+1** (PC 0 = first preset). Always works in the app; in a DAW
+  it depends on the DAW, see *Presets from a DAW*.
 - Slot `...` > *MIDI learn: on/off footswitch* or *MIDI learn: parameter (expression pedal)*.
 - **MIDI map** window: next/previous preset, A/B switch, tap tempo, master, input gain, A/B mix.
 
