@@ -4,23 +4,38 @@ Guitar plugins and live tools by **Myshkin Labs** ([myshkinlabs.dev](https://www
 
 | | What it is | Formats |
 |---|---|---|
-| [**GuitaRack**](guitarack/) | Live guitar rig host: always-on input chain, switchable presets (single / parallel / A-B chains), always-on output chain. MP-100 / MIDI footswitch control, tempo sync (DAW, Ableton Link, tap). | VST3 + standalone |
+| [**GuitaRack**](guitarack/) | Live guitar rig host: always-on input chain, switchable presets (single / parallel / A-B chains), always-on output chain. MP-100 / MIDI footswitch control, step sequencers for any plugin parameter, tempo sync (DAW, tap). | VST3 + standalone |
 | [**StarLooper**](starlooper/) | Three-track RC-600-style looper: parallel / serial / chain playback, reverse, one-shot, quantize, presets, hold-to-clear, MIDI learn. | VST3 + standalone |
 | [**White Nights**](white-nights/) | Superego-style spectral freeze: latch / momentary / auto, true partial gliss, layers, pitch, octaves, MIDI + expression-pedal learn. | VST3 + standalone |
 | [**The Double**](the-double/) | Single-note guitar to MIDI: play any synth from your guitar, with bends and hammer-ons. Works inside GuitaRack. | VST3 + standalone |
 | [**Demons**](demons/) | Ring modulator and frequency shifter whose tone can follow your notes or be tuned to one. | VST3 + standalone |
 | [**Underground**](underground/) | Micro-loop and grain engine: nine ways of replaying what you just played, in time. | VST3 + standalone |
+| [**The Gambler**](the-gambler/) | MuRF-style bank of eight resonant filters opened by patterns, in time. | VST3 + standalone |
+| [**Brothers**](brothers/) | Two-machine tape loop (Frippertronics): regeneration, wear, hold, half speed. | VST3 + standalone |
+| [**Netochka**](netochka/) | Sympathetic strings, tubes and bars that answer your guitar. | VST3 + standalone |
+| [**Raskol**](raskol/) | Experimental looper: cuts a loop at the transients, plays the pieces from Launchpad pads with random glitches. | VST3 + standalone |
 
 Each folder has its own README with the details.
 
 ## Download builds
 
 Every push builds Windows (and Linux) binaries on GitHub Actions: open the **Actions** tab → latest run → **Artifacts**.
-Copy a `.vst3` folder to `C:\Program Files\Common Files\VST3\` and rescan plugins in Ableton.
+Copy a `.vst3` folder to `C:\Program Files\Common Files\VST3\` and rescan plugins in your DAW.
+
+## MIDI in any DAW
+
+Every plugin here can be controlled in four ways. The first one works everywhere:
+
+1. **CC or notes + Learn.** Right-click a switch or knob › *Learn*, then press the footswitch or move the pedal. (In GuitaRack: the *MIDI map* button, CC only.)
+2. **Your DAW's own mapping or automation.** Every switch and knob is a plugin parameter, also *Next preset* and *Previous preset*.
+3. **Program Changes:** PC 0 loads the first preset, PC 1 the second, and so on (alphabetical order). In VST3 the DAW has to translate them into the plugin's **Program** parameter, and not every DAW does: Ableton Live reportedly doesn't, and in Reaper you link that parameter to MIDI program change yourself. If in doubt, use CC.
+4. **Inside GuitaRack:** CCs and notes GuitaRack doesn't use itself go on to the plugins.
+
+MIDI also has to reach the plugin. See [Presets from a DAW](guitarack/README.md#presets-from-a-daw-032) for the routing in Reaper, Cubase and Ableton.
 
 ## Build it yourself
 
-Requirements: CMake 3.22+, Git, and Visual Studio 2022 (Windows) or GCC/Clang (Linux). JUCE and Ableton Link are downloaded automatically.
+Requirements: CMake 3.22+, Git, and Visual Studio 2022 (Windows) or GCC/Clang (Linux). JUCE is downloaded automatically.
 
 Windows (x64 Native Tools Command Prompt for VS 2022), from a short path such as `C:\dev\myshkin-labs-audio`:
 
@@ -32,7 +47,7 @@ cmake --build build --config Release
 Results land in `build\<product>\<Product>_artefacts\Release\` (`VST3\` and `Standalone\`).
 
 - One product only: `cmake --build build --config Release --target StarLooper_VST3` (or `GuitaRack_All`, `WhiteNights_Standalone`, …), or configure a single folder: `cmake -S starlooper -B build-starlooper`.
-- Local copies of the dependencies: `-DJUCE_LOCAL_DIR=…` and `-DLINK_LOCAL_DIR=…`.
+- A local copy of JUCE: `-DJUCE_LOCAL_DIR=…`.
 - Tests: `cmake -B build -DMYSHKIN_BUILD_TESTS=ON`, build, then `ctest --test-dir build -C Release` (on headless Linux run under `xvfb-run`).
 
 Linux needs the usual JUCE packages (ALSA, FreeType, fontconfig, X11 headers; see `.github/workflows/build.yml`).
@@ -40,7 +55,7 @@ Linux needs the usual JUCE packages (ALSA, FreeType, fontconfig, X11 headers; se
 ## Layout
 
 ```
-cmake/            shared setup: JUCE, Ableton Link, branding
+cmake/            shared setup: JUCE, branding
 shared/branding/  Myshkin Labs look: font, artwork, colours, LookAndFeel
 shared/plugin/    parameters, presets, MIDI learn and editor shared by the newer effects
 shared/tracking/  single-note pitch tracking (The Double, Demons)
@@ -50,9 +65,13 @@ white-nights/     White Nights source, icon, README
 the-double/       The Double source, icon, README
 demons/           Demons source, icon, README
 underground/      Underground source, icon, README
+the-gambler/      The Gambler source, icon, README
+brothers/         Brothers source, icon, README
+netochka/         Netochka source, icon, README
+raskol/           Raskol source, icon, README
 tests/            test programs for all of them
 ```
 
 ## Licence
 
-[GNU AGPLv3](LICENSE) — the licence under which JUCE 9 is used here. Ableton Link is used under its GPLv2+ licence (compatible). Artwork and the Myshkin2 font are from myshkinlabs.dev.
+[GNU AGPLv3](LICENSE) — the licence under which JUCE 9 is used here. Artwork and the Myshkin2 font are from myshkinlabs.dev.

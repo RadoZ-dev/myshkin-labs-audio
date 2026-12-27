@@ -1,6 +1,7 @@
 #pragma once
 #include "PresetManager.h"
 #include "Brand.h"
+#include "ProgramList.h"
 
 namespace looper
 {
@@ -25,10 +26,10 @@ public:
     bool producesMidi() const override                  { return false; }
     double getTailLengthSeconds() const override        { return 0.0; }
 
-    int getNumPrograms() override                       { return 1; }
-    int getCurrentProgram() override                    { return 0; }
-    void setCurrentProgram (int) override               {}
-    const String getProgramName (int) override          { return {}; }
+    int getNumPrograms() override                       { return mysh::ProgramList::size; }
+    int getCurrentProgram() override                    { return programs.current(); }
+    void setCurrentProgram (int i) override             { programs.select (i); }
+    const String getProgramName (int i) override        { return programs.name (i); }
     void changeProgramName (int, const String&) override {}
 
     void getStateInformation (MemoryBlock&) override;
@@ -39,6 +40,7 @@ public:
     Engine engine;
     PresetManager presets;
     std::atomic<uint32> presetChanged { 0 };
+    mysh::ProgramList programs;                     // Program Change n = preset n + 1
 
     // Built-in MIDI learn, so the MP-100 works in the standalone app too (no DAW needed).
     // Actions: loop k * 4 + (0 rec/play, 1 stop, 2 clear, 3 undo/redo), then all start/stop, next, previous preset.

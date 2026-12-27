@@ -60,6 +60,18 @@ struct FakeHost : AudioPlayHead {
         PositionInfo i; i.setBpm (bpm); i.setPpqPosition (ppq); i.setIsPlaying (playing); return i; }
 };
 
+struct KnobPlug final : public GainPlug     // a gain with a real parameter
+{
+    struct Knob final : HostedParameter {
+        std::atomic<float> v { 0.7f }; float get() const { return v.load(); }
+        float getValue() const override { return v.load(); } void setValue (float x) override { v = x; } float getDefaultValue() const override { return 0.7f; }
+        String getName (int) const override { return "Knob"; } String getLabel() const override { return {}; } float getValueForText (const String& t) const override { return t.getFloatValue(); }
+        String getParameterID() const override { return "k"; } };
+    Knob* k;
+    KnobPlug() : GainPlug (1.0f)  { auto p = std::make_unique<Knob>(); k = p.get(); addHostedParameter (std::move (p)); }
+    void processBlock (AudioBuffer<float>& b, MidiBuffer& m) override { g = k->get(); GainPlug::processBlock (b, m); }
+};
+
 static int fails = 0;
 #define CHECK(c) do { if (! (c)) { ++fails; std::cout << "FAIL line " << __LINE__ << ": " #c "\n"; } } while (0)
 static bool near (float a, float b) { return std::abs (a - b) < 1e-3f; }
@@ -286,6 +298,58 @@ int main()
         g.presets[2]->mode = modeParallel; auto* sb = addSynth (g.presets[2]->b); g.selectPreset (2); rest (0.1); const int before = so->ons;
         play (pluck (52, 0.3)); CHECK (so->ons == before + 1 && sb->ons == 0); rest (0.4); CHECK (so->down == 0);
         std::cout << "guitar -> The Double -> synths inside GuitaRack checked\n";
+    }
+    // ---- step sequencers ----
+    {
+        Engine g; g.prepare (48000.0, 512); gE = &g; FakeHost head; head.bpm = 120; head.playing = true; head.ppq = 0;
+        auto knob = [&] (Chain& c) { auto s = std::make_unique<Slot>(); auto* p = new KnobPlug(); s->plugin.reset (p); static int uid = 9000; s->uid = ++uid; s->prepare (48000.0, 512); c.slots.push_back (std::move (s)); return p; };
+        g.addPreset ("Two"); g.selectPreset (0);
+        auto* out = knob (g.outputChain); auto* in1 = knob (g.presets[0]->a);
+        g.addSequencer(); auto& q = *g.presets[0]->sequencers[0]; q.steps = 4; q.rate = 5; for (int i = 0; i < 4; ++i) q.values[(size_t) i] = (float) i / 3.0f;       // 1/8: 12000 samples a step
+        CHECK (g.addSeqTarget (0, secOutput, g.outputChain.slots[0]->uid, 0)); CHECK (! g.addSeqTarget (0, secOutput, g.outputChain.slots[0]->uid, 0));      // one sequencer per knob
+        CHECK (! g.addSeqTarget (0, secOutput, 12345, 0));
+        AudioBuffer<float> b (2, 512); MidiBuffer m; std::vector<float> rec;
+        auto play = [&] (int samples) { rec.clear(); while ((int) rec.size() < samples) { for (int i = 0; i < 512; ++i) { b.setSample (0, i, 1.0f); b.setSample (1, i, 1.0f); } g.process (b, 1, 2, m, &head); m.clear(); head.ppq += 512.0 / 24000.0; for (int i = 0; i < 512; ++i) rec.push_back (b.getSample (0, i)); } };
+        in1->k->setValueNotifyingHost (1.0f);
+        play (48000 * 2);
+        bool ok = true; int worst = 0;
+        for (int st = 0; st < 8; ++st)
+        {
+            const float want = (float) (st % 4) / 3.0f; int at = st * 12000; while (at < (st + 1) * 12000 && ! near (rec[(size_t) at], want)) ++at;
+            worst = std::max (worst, at - st * 12000); for (int i = at; i < (st + 1) * 12000; ++i) ok &= near (rec[(size_t) i], want);
+        }
+        CHECK (ok && worst <= 128);
+        std::cout << "sequencer: steps land within " << worst / 48.0 << " ms with 512-sample buffers\n";
+
+        g.presets[0]->sequencers[0]->targets[0]->lo = 0.5f; g.presets[0]->sequencers[0]->targets[0]->hi = 0.2f; head.ppq = 0; play (48000);
+        CHECK (near (rec[6000], 0.5f) && near (rec[42000], 0.2f));                                        // range, upside down
+        q.glide = 1.0f; head.ppq = 4; play (48000); CHECK (rec[18000] < 0.499f && rec[18000] > 0.401f); q.glide = 0.0f;
+        const auto seen = [&] { std::vector<int> v; for (int i = 0; i < 8; ++i) v.push_back (q.indexAt (i)); return v; };
+        q.direction = 1; CHECK ((seen() == std::vector<int> { 3, 2, 1, 0, 3, 2, 1, 0 })); q.direction = 2; CHECK ((seen() == std::vector<int> { 0, 1, 2, 3, 2, 1, 0, 1 })); q.direction = 3; for (int i : seen()) CHECK (i >= 0 && i < 4); q.direction = 0;
+
+        // the knob goes back to where it was: off, another preset, removed
+        q.on = false; play (4096); CHECK (near (out->k->get(), 0.7f)); out->k->setValueNotifyingHost (0.6f); q.on = true; play (4096); CHECK (! near (out->k->get(), 0.6f));
+        g.selectPreset (1); play (4096); CHECK (near (out->k->get(), 0.6f)); g.selectPreset (0); play (4096); CHECK (! near (out->k->get(), 0.6f));
+
+        // footswitches
+        MidiMapping mm; mm.cc = 40; mm.target = MidiMapping::seqOnOff; mm.index = 0; mm.followValue = false; g.mappings.push_back (mm); mm.cc = 41; mm.target = MidiMapping::seqRestart; g.mappings.push_back (mm);
+        m.addEvent (MidiMessage::controllerEvent (1, 40, 127), 0); play (1024); CHECK (! q.on.load() && near (out->k->get(), 0.6f)); m.addEvent (MidiMessage::controllerEvent (1, 40, 127), 0); play (1024); CHECK (q.on.load());
+        head.ppq = 5.5 + 0.1; m.addEvent (MidiMessage::controllerEvent (1, 41, 127), 0); play (512); CHECK (q.shownStep.load() == 0 && std::abs (q.start - 5.5) < 1e-9);
+
+        // moving a plugin keeps the target, saving keeps everything, removing the plugin forgets it
+        knob (g.outputChain); g.moveSlot (secOutput, 0, 1); play (1024); CHECK (near (out->k->get(), q.targets[0]->lo.load() + (q.targets[0]->hi.load() - q.targets[0]->lo.load()) * q.valueAt (head.ppq - 0.03)));
+        auto back = StepSequencer::fromXml (*q.toXml()); CHECK (back->steps == 4 && back->rate == 5 && back->targets.size() == 1 && near (back->targets[0]->hi, 0.2f) && near (back->targets[0]->rest, 0.6f) && near (back->values[2], 2.0f / 3.0f));
+        g.addSequencer(); g.addSequencer();
+        {
+            SharedResourcePointer<brand::LookAndFeel> look; MainComponent ui (g); ui.setLookAndFeel (&look.get()); ui.setSize (1240, 760); ui.seqBtn.setToggleState (true, dontSendNotification); ui.seqBtn.onClick(); ui.timerCallback();
+            ui.seqPanel.chosen = 0; ui.seqPanel.rebuild();
+            // assign by moving a knob, while the sequencer moves its own
+            ui.seqPanel.beginTouch(); play (13000); ui.timerCallback(); CHECK (q.targets.size() == 1); in1->k->setValueNotifyingHost (0.3f); ui.timerCallback(); CHECK (q.targets.size() == 2 && q.targets[1]->section == secMidA); play (1024); ui.timerCallback();
+            auto img = ui.createComponentSnapshot (ui.getLocalBounds(), true, 1.0f); ui.setLookAndFeel (nullptr);
+            const auto f = File::getSpecialLocation (File::tempDirectory).getChildFile ("guitarack-seq.png"); f.deleteFile(); FileOutputStream os (f); PNGImageFormat().writeImageToStream (img, os);
+        }
+        g.removeSeqTarget (0, 1); play (512); CHECK (near (in1->k->get(), 0.3f)); g.removeSlot (secOutput, 1); CHECK (q.targets.empty()); g.removeSequencer (0); CHECK (g.presets[0]->sequencers.size() == 2); play (512);
+        std::cout << "sequencers: range, glide, directions, knobs put back, footswitches, saving, assigning checked\n";
     }
     std::cout << (fails == 0 ? "ALL PASSED\n" : "FAILURES\n");
     return fails;

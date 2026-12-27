@@ -29,6 +29,8 @@ namespace id
     // footswitches (not stored in presets)
     inline const char* freeze  = "freeze";
     inline const char* release = "release";
+    inline const char* presetNext = "presetNext";
+    inline const char* presetPrev = "presetPrev";
 }
 
 // the knobs, in screen order; MIDI CC learn works on these
@@ -36,7 +38,7 @@ inline const std::array<const char*, 15> knobIds { id::speed, id::gliss, id::lay
                                                    id::pitch, id::octDown, id::octUp, id::tone, id::drift, id::width,
                                                    id::texture, id::dry, id::wet };
 
-inline bool isTrigger (const String& pid)    { return pid == id::freeze || pid == id::release; }
+inline bool isTrigger (const String& pid)    { return pid == id::freeze || pid == id::release || pid == id::presetNext || pid == id::presetPrev; }
 
 inline AudioProcessorValueTreeState::ParameterLayout createLayout()
 {
@@ -82,6 +84,9 @@ inline AudioProcessorValueTreeState::ParameterLayout createLayout()
 
     toggle (id::freeze, "FREEZE (footswitch)");
     toggle (id::release, "RELEASE (footswitch)");
+    for (auto [pid, name] : { std::pair (id::presetNext, "Next preset"), std::pair (id::presetPrev, "Previous preset") })
+        layout.add (std::make_unique<AudioParameterBool> (ParameterID { pid, v }, name, false));
+
     return layout;
 }
 

@@ -65,7 +65,7 @@ std::vector<RangedAudioParameter*> Presets::stored() const
         if (auto* rp = dynamic_cast<RangedAudioParameter*> (p))
         {
             const auto pid = rp->getParameterID();
-            bool keep = pid != fsModeId;
+            bool keep = pid != fsModeId && pid != nextId && pid != prevId;
 
             for (auto* x : spec.notInPresets)  keep = keep && pid != x;
             for (auto& sw : spec.switches)     keep = keep && (sw.inPresets || pid != sw.param);
@@ -158,6 +158,8 @@ void Presets::step (int delta)
 static AudioProcessorValueTreeState::ParameterLayout finish (Layout&& l)
 {
     l.choice (fsModeId, "Footswitch mode", { "Toggle switches (every message)", "Momentary: press flips", "Momentary: only while held" }, 0);
+    l.toggle (nextId, "Next preset", false);
+    l.toggle (prevId, "Previous preset", false);
     return std::move (l.layout);
 }
 
@@ -184,6 +186,8 @@ PluginBase::PluginBase (Spec s, Layout&& l)
         switchValues.push_back (params.getRawParameterValue (sw.param));
 
     fsMode = params.getRawParameterValue (fsModeId);
+    stepValues = { params.getRawParameterValue (nextId), params.getRawParameterValue (prevId) };
+    programs.refresh (presets.names(), presets.current());
     startTimerHz (60);
 }
 
@@ -267,7 +271,9 @@ void PluginBase::press (int t, bool on, bool isPress, bool canHold, int mode)
     }
     else if (spec.switches[(size_t) t].state)
     {
-        if (mode == whileHeld && canHold)   wanted[(size_t) t] = on ? 1 : 0;
+        const bool momentary = mode == whileHeld || spec.switches[(size_t) t].momentary;
+
+        if (momentary && canHold)           wanted[(size_t) t] = on ? 1 : 0;
         else if (isPress)                   wanted[(size_t) t] = switchOn (t) ? 0 : 1;
     }
     else if (isPress)
@@ -327,9 +333,17 @@ void PluginBase::handleMidi (const MidiBuffer& midi)
             continue;
         }
 
+        bool used = false;
+
         for (int t = 0; t <= prevTarget(); ++t)
             if (switchMap[(size_t) t].load() == key)
+            {
                 press (t, on, isPress, ! m.isProgramChange(), mode);
+                used = true;
+            }
+
+        if (! used && m.isProgramChange())   programs.select (m.getProgramChangeNumber());
+        if (! used && m.isNoteOnOrOff())     noteReceived (m);
 
         if ((key >> 16) == 1)
             for (size_t k = 0; k < knobMap.size(); ++k)
@@ -354,6 +368,19 @@ void PluginBase::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
                 tapped ((int) i);
         }
 
+    // next / previous preset as parameters. The first block only looks: a project saved with one
+    // held down mustn't step on loading
+    for (size_t i = 0; i < 2; ++i)
+    {
+        const bool is = stepValues[i]->load() > 0.5f;
+
+        if (stepsArmed && is != lastStep[i] && (is || (int) std::lround (fsMode->load()) == everyMessage))
+            presetSteps += i == 0 ? 1 : -1;
+
+        lastStep[i] = is;
+    }
+
+    stepsArmed = true;
     handleMidi (midi);
     midi.clear();
 
@@ -383,6 +410,9 @@ void PluginBase::timerCallback()
         presets.step (steps);
         ++presetChanged;
     }
+
+    if (programs.poll (presets, *this))
+        ++presetChanged;
 
     for (size_t k = 0; k < knobPending.size(); ++k)
         if (const float v = knobPending[k]->exchange (-1.0f); v >= 0.0f)
@@ -420,6 +450,7 @@ void PluginBase::setStateInformation (const void* data, int size)
         for (int i = 0; i < (int) knobMap.size(); ++i)    *knobMap[(size_t) i]  = i < kn.size() ? kn[i].getIntValue() : -1;
 
         params.replaceState (tree);
+        programs.restored (presets.names(), presets.current());
         ++presetChanged;
     }
 }
@@ -628,13 +659,24 @@ LearnButton& EditorBase::addSwitch (int index, const String& text, const String&
     auto* b = new LearnButton (text, *this, index);
     const auto& sw = base.spec.switches[(size_t) index];
     b->setTooltip (tip + ".  Right-click: assign a footswitch");
-    b->setClickingTogglesState (true);
+    b->setClickingTogglesState (! sw.momentary);
     b->setColour (TextButton::textColourOnId, colours::text);
     b->setColour (TextButton::buttonOnColourId, sw.state ? c.withAlpha (0.38f) : colours::panelHi);
     owned.add (b);
     addAndMakeVisible (b);
 
-    if (sw.state)
+    if (sw.momentary)
+        b->onStateChange = [this, b, param = sw.param]
+        {
+            const bool down = b->isDown(), is = base.value (param) > 0.5f;
+
+            if (down != b->wasDown)     // only the mouse: a footswitch may be holding it too
+            {
+                b->wasDown = down;
+                if (down != is) base.setParameter (param, down ? 1.0f : 0.0f);
+            }
+        };
+    else if (sw.state)
         buttonAtts.push_back (std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (base.params, sw.param, *b));
     else
         b->onClick = [this, index]      // a click is one tap in either footswitch mode
@@ -685,7 +727,7 @@ void EditorBase::showLearnMenu (int target, Component& where)
     m.addItem (1, knob ? "Learn: move the pedal / knob next..." : "Learn: press the footswitch next...");
     m.addItem (2, "Forget it", base.getMapping (target) >= 0);
     m.addSeparator();
-    m.addItem (3, "In Ableton you can also use MIDI Map", false, false);
+    m.addItem (3, "Your DAW can also map or automate it as a parameter", false, false);
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (&where),
                      [safe = SafePointer<EditorBase> (this), target] (int r)
                      {

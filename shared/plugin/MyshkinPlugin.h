@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "Brand.h"
+#include "ProgramList.h"
 
 // What Myshkin Labs effects have in common: parameters, presets, footswitch / pedal learn, saved
 // state, the header and the knobs. A product describes itself with a Spec, renders audio, and lays
@@ -15,6 +16,7 @@ struct Switch
     const char* param;          // a bool parameter
     bool state;                 // true: on/off (kept). false: a tap, like TUNE or TAP TEMPO
     bool inPresets = false;     // part of the sound, so presets set it
+    bool momentary = false;     // on only while it's held, in every footswitch mode
 };
 
 struct FactoryPreset
@@ -33,6 +35,8 @@ struct Spec
 };
 
 inline constexpr const char* fsModeId = "fsMode";
+inline constexpr const char* nextId = "presetNext";
+inline constexpr const char* prevId = "presetPrev";
 
 // ---- short ways to write a parameter layout ----
 struct Layout
@@ -87,6 +91,7 @@ public:
     virtual void render (AudioBuffer<float>& io, int numInputChannels) = 0;
     virtual void tapped (int /*switchIndex*/) {}        // audio thread: a non-state switch was pressed
     virtual void onTimer() {}                           // message thread, 60 Hz
+    virtual void noteReceived (const MidiMessage&) {}   // audio thread: a note that isn't anybody's footswitch
 
     float value (const char* pid) const                 { return params.getRawParameterValue (pid)->load(); }
     bool switchOn (int index) const;                    // footswitches count at once, before the screen follows
@@ -96,6 +101,7 @@ public:
     const Spec spec;
     AudioProcessorValueTreeState params;
     Presets presets;
+    ProgramList programs;                               // Program Change n = preset n + 1
     std::atomic<uint32> presetChanged { 0 };
     std::atomic<float> inputLevel { 0.0f };
 
@@ -121,13 +127,17 @@ public:
     const String getName() const override               { return brand::productName; }
     bool acceptsMidi() const override                   { return true; }
     bool producesMidi() const override                  { return false; }
-    int getNumPrograms() override                       { return 1; }
-    int getCurrentProgram() override                    { return 0; }
-    void setCurrentProgram (int) override               {}
-    const String getProgramName (int) override          { return {}; }
+    int getNumPrograms() override                       { return mysh::ProgramList::size; }
+    int getCurrentProgram() override                    { return programs.current(); }
+    void setCurrentProgram (int i) override             { programs.select (i); }
+    const String getProgramName (int i) override        { return programs.name (i); }
     void changeProgramName (int, const String&) override {}
     void getStateInformation (MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
+
+protected:
+    // audio thread: press a switch from somewhere else (e.g. a pad). The button follows
+    void setSwitch (int index, bool on)                 { wanted[(size_t) index] = on ? 1 : 0; }
 
 private:
     enum SwitchMode { everyMessage = 0, pressFlips, whileHeld };
@@ -146,6 +156,9 @@ private:
     std::array<bool, 128 * 16> ccHigh {};
     std::vector<std::atomic<float>*> switchValues;
     std::atomic<float>* fsMode = nullptr;
+    std::array<std::atomic<float>*, 2> stepValues {};               // next / previous preset as parameters
+    std::array<bool, 2> lastStep {};
+    bool stepsArmed = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginBase)
 };
@@ -161,6 +174,7 @@ public:
     void mouseDown (const MouseEvent&) override;
     void mouseUp (const MouseEvent&) override;
     void paintOverChildren (Graphics&) override;
+    bool wasDown = false;
 
 private:
     EditorBase& editor;

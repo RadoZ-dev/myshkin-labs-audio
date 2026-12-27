@@ -32,7 +32,7 @@ Results: `build\guitarack\GuitaRack_artefacts\Release\Standalone\GuitaRack.exe` 
    then pick GuitaRack in the second box. Set the MP-100's switches to send **CC**, not PC:
    Live is reported not to pass Program Changes to VST3 plugins. See *Presets from a DAW* below.
 3. **Tempo** follows Ableton automatically. While Ableton plays, delays and sequencing lock to
-   its bars; when it's stopped, GuitaRack keeps running at Ableton's tempo. No Link needed.
+   its bars; when it's stopped, GuitaRack keeps running at Ableton's tempo.
 4. Everything (presets, plugins and their settings, MIDI map) is saved **in the Ableton project**.
 
 The header shows how much latency the hosted plugins add (`Plugins +x ms`, amber above 5 ms) –
@@ -71,8 +71,20 @@ be automated or put on a macro / quick control.
 
 - **Audio / MIDI** button: pick the ASIO driver, inputs, buffer size (64–128 samples).
 - MIDI inputs (MP-100) open automatically.
-- Tempo: BPM box, **Tap**, or **Link** to follow Ableton running alongside.
+- Tempo: BPM box or **Tap**. (Ableton Link was removed in 0.4: to follow a DAW, use the plugin inside it.)
 - First launch imports the session from the old GuitarRack app.
+
+## Step sequencers (0.4)
+
+**Sequencers** opens a panel under the chains. Every preset has its own sequencers, as many as you like.
+
+1. **+ Sequencer**, then draw the steps with the mouse (right button: to zero) or pick a **Shape**.
+2. Choose 1–32 steps, the length of a step, the direction (forwards, backwards, there and back, random) and **glide**.
+3. **+ Assign to a knob:** choose *Move a knob in a plugin window* and turn the knob you want, or pick the parameter from the list. One sequencer can move several knobs, each with its own range; **+/-** turns it upside down.
+
+They follow the tempo and the bar line of the DAW. When a sequencer is off, or you change to another preset, its knobs go back to where they were. In the MIDI map: *Sequencer on/off* and *Restart the sequencers*.
+
+For a slicer, assign a volume parameter and use the *Slicer* shape.
 
 ## Sessions
 
@@ -93,16 +105,16 @@ The scanned plugin list is shared by the app and every plugin instance
 
 - VST3 only, as plugin and as host. GuitaRack won't list itself in the Add menu.
 - Delay/reverb tails in the middle section stop on a preset switch; put them in Output.
-- No snapshots or sequencers yet – see the roadmap. (For looping, put StarLooper in Output.)
+- No snapshots yet – see the roadmap. (For looping, put StarLooper in Output.)
 
 ## Licences
 
-JUCE (AGPLv3 / commercial) and Ableton Link (GPLv2+): fine for personal use; distributing the
-app/plugin means following those licences. Myshkin2 font and artwork © Myshkin Labs.
+JUCE (AGPLv3 / commercial): fine for personal use; distributing the
+app/plugin means following that licence. Myshkin2 font and artwork © Myshkin Labs.
 
 ## MIDI to hosted plugins (0.2.1)
 
-GuitaRack passes every MIDI message it doesn't use itself on to the plugins it hosts (with sample-accurate timing), so plugins with their own MIDI learn (StarLooper, White Nights) work inside it. GuitaRack keeps: Program Changes that match one of its presets, and CCs mapped in its MIDI map. Everything else — other CCs, notes, PCs above your preset count — goes to the plugins.
+GuitaRack passes every MIDI message it doesn't use itself on to the plugins it hosts (with sample-accurate timing), so plugins with their own MIDI learn (StarLooper, White Nights) work inside it. GuitaRack keeps Program Changes and the CCs mapped in its MIDI map. Other CCs and all notes go to the plugins.
 
 ## Synths (0.3.0)
 

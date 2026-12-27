@@ -20,10 +20,14 @@ TheDoubleProcessor::TheDoubleProcessor()
     dry = raw (id::dry);              preview = raw (id::preview);      fsMode = raw (id::fsMode);
 
     for (auto& w : wanted)      w = -1;
+    nextPreset = raw (id::presetNext);
+    prevPreset = raw (id::presetPrev);
+
     for (auto& m : switchMap)   m = -1;
     for (auto& m : knobMap)     m = -1;
     for (auto& p : knobPending) p = -1.0f;
 
+    programs.refresh (presets.names(), presets.current());
     startTimerHz (60);
 }
 
@@ -161,6 +165,10 @@ void TheDoubleProcessor::handleMidi (const MidiBuffer& midi)
             continue;
         }
 
+        // a Program Change that isn't anybody's footswitch selects a preset
+        if (m.isProgramChange() && std::none_of (switchMap.begin(), switchMap.end(), [key] (auto& x) { return x.load() == key; }))
+            programs.select (m.getProgramChangeNumber());
+
         for (int a = 0; a < numActions; ++a)
         {
             if (switchMap[(size_t) a].load() != key)
@@ -193,6 +201,29 @@ void TheDoubleProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& m
 
     if (resetRequested.exchange (false))
         engine.reset();
+
+    const bool everyChange = fsMode->load() < 0.5f;
+    // next / previous preset as parameters, for DAWs that map controllers to parameters.
+    // (The first block only looks: a project saved with one held down mustn't step on loading.)
+    auto stepParam = [this, everyChange] (std::atomic<float>* p, bool& last, int delta)
+    {
+        const bool is = p->load() > 0.5f;
+
+        if (is != last && (is || everyChange))
+            presetSteps += delta;
+
+        last = is;
+    };
+
+    if (! stepsArmed)
+    {
+        stepsArmed = true;
+        lastNextParam = nextPreset->load() > 0.5f;
+        lastPrevParam = prevPreset->load() > 0.5f;
+    }
+
+    stepParam (nextPreset, lastNextParam, 1);
+    stepParam (prevPreset, lastPrevParam, -1);
 
     handleMidi (midi);
     readSettings();
@@ -234,6 +265,9 @@ void TheDoubleProcessor::timerCallback()
         presets.step (steps);
         ++presetChanged;
     }
+
+    if (programs.poll (presets, *this))
+        ++presetChanged;
 
     for (size_t k = 0; k < knobPending.size(); ++k)
     {
@@ -283,6 +317,7 @@ void TheDoubleProcessor::setStateInformation (const void* data, int size)
                 knobMap[(size_t) k] = k < kn.size() ? kn[k].getIntValue() : -1;
 
             params.replaceState (tree);
+            programs.restored (presets.names(), presets.current());
             ++presetChanged;
         }
 }

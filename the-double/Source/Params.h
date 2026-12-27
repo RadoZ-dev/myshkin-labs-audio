@@ -25,6 +25,8 @@ namespace id
     inline const char* dry       = "dry";
     inline const char* preview   = "preview";
     inline const char* fsMode    = "fsMode";
+    inline const char* presetNext = "presetNext";
+    inline const char* presetPrev = "presetPrev";
 }
 
 // the knobs, in screen order; MIDI CC learn works on these
@@ -35,7 +37,7 @@ inline constexpr int bendRanges[] = { 1, 2, 3, 5, 7, 12, 24, 48 };
 // live switches, and settings that belong to the rig rather than to a sound: not stored in presets
 inline bool isTrigger (const String& pid)
 {
-    return pid == id::active || pid == id::hold || pid == id::input || pid == id::fsMode || pid == id::channel || pid == id::tuning;
+    return pid == id::presetNext || pid == id::presetPrev || pid == id::active || pid == id::hold || pid == id::input || pid == id::fsMode || pid == id::channel || pid == id::tuning;
 }
 
 inline AudioProcessorValueTreeState::ParameterLayout createLayout()
@@ -82,6 +84,9 @@ inline AudioProcessorValueTreeState::ParameterLayout createLayout()
     number (id::dry, "Guitar", { 0.0f, 1.5f, 0.01f }, 1.0f, pct);
     number (id::preview, "Test synth", { 0.0f, 1.0f, 0.01f }, 0.0f, [] (float x, int) { return x < 0.005f ? String ("off") : String (roundToInt (x * 100.0f)) + "%"; });
     choice (id::fsMode, "Footswitch mode", { "Toggle switches (every message)", "Momentary: press flips", "Momentary: only while held" }, 0);
+    for (auto [pid, name] : { std::pair (id::presetNext, "Next preset"), std::pair (id::presetPrev, "Previous preset") })
+        layout.add (std::make_unique<AudioParameterBool> (ParameterID { pid, v }, name, false));
+
     return layout;
 }
 

@@ -3,6 +3,8 @@
 namespace rack
 {
 
+static std::atomic<int> lastSlotUid { 0 };
+
 //==============================================================================
 // Plugin editor window. Closing just hides it, so the editor keeps its state.
 struct PluginWindow final : public DocumentWindow
@@ -335,6 +337,8 @@ String MidiMapping::describe() const
         case inputGain:     t = "Input gain"; break;
         case abMix:         t = "A/B mix"; break;
         case tapTempo:      t = "Tap tempo"; break;
+        case seqOnOff:      t = "Sequencer " + String (index + 1) + " on/off"; break;
+        case seqRestart:    t = "Restart the sequencers"; break;
         case slotLevel:     t = Engine::sectionName (section) + " slot " + String (index + 1) + " synth volume"; break;
         default:            t = "?"; break;
     }
@@ -347,7 +351,6 @@ String MidiMapping::describe() const
 Engine::Engine()
 {
     addDefaultFormatsToManager (formatManager);
-    link = std::make_unique<LinkSession> (120.0);
     presets.push_back (std::make_unique<Preset>());
     presets.back()->name = "Preset 1";
 
@@ -416,6 +419,7 @@ std::unique_ptr<Slot> Engine::createSlot (const PluginDescription& desc, String&
     }
 
     auto slot = std::make_unique<Slot>();
+    slot->uid = ++lastSlotUid;
     slot->desc = desc;
     slot->plugin = std::move (instance);
     slot->plugin->setPlayHead (&playHead);
@@ -432,6 +436,7 @@ std::unique_ptr<XmlElement> Engine::chainToXml (const Chain& c, const String& ta
     {
         auto* e = xml->createNewChildElement ("Slot");
         e->setAttribute ("bypassed", s->bypassed.load());
+        e->setAttribute ("uid", s->uid);
 
         if (s->isSynth)
             e->setAttribute ("level", (double) s->level.load());
@@ -477,6 +482,13 @@ void Engine::chainFromXml (Chain& c, const XmlElement* xml, StringArray& warning
         }
 
         slot->bypassed = e->getBoolAttribute ("bypassed", false);
+
+        if (const int saved = e->getIntAttribute ("uid", 0); saved > 0)
+        {
+            slot->uid = saved;
+            lastSlotUid = jmax (lastSlotUid.load(), saved);
+        }
+
         slot->level = slot->lastLevel = (float) e->getDoubleAttribute ("level", 1.0);
         c.slots.push_back (std::move (slot));
     }
@@ -491,6 +503,10 @@ std::unique_ptr<XmlElement> Engine::presetToXml (const Preset& p)
     xml->setAttribute ("bActive", p.bActive.load());
     xml->addChildElement (chainToXml (p.a, "ChainA").release());
     xml->addChildElement (chainToXml (p.b, "ChainB").release());
+
+    for (auto& q : p.sequencers)
+        xml->addChildElement (q->toXml().release());
+
     return xml;
 }
 
@@ -503,6 +519,10 @@ std::unique_ptr<Preset> Engine::presetFromXml (const XmlElement& xml, StringArra
     p->bActive = xml.getBoolAttribute ("bActive", false);
     chainFromXml (p->a, xml.getChildByName ("ChainA"), warnings);
     chainFromXml (p->b, xml.getChildByName ("ChainB"), warnings);
+
+    for (auto* e : xml.getChildWithTagNameIterator ("Sequencer"))
+        p->sequencers.push_back (StepSequencer::fromXml (*e));
+
     return p;
 }
 
@@ -515,7 +535,6 @@ std::unique_ptr<XmlElement> Engine::toXml()
     xml->setAttribute ("masterDb", (double) masterDb.load());
     xml->setAttribute ("stereoInput", stereoInput.load());
     xml->setAttribute ("bpm", internalBpm);
-    xml->setAttribute ("link", isLinkEnabled());
 
     xml->addChildElement (chainToXml (inputChain, "Input").release());
     xml->addChildElement (chainToXml (outputChain, "Output").release());
@@ -606,7 +625,6 @@ StringArray Engine::restore (const XmlElement& xml)
     masterDb    = (float) xml.getDoubleAttribute ("masterDb", 0.0);
     stereoInput = xml.getBoolAttribute ("stereoInput", false);
     requestedBpm = jlimit (20.0, 300.0, xml.getDoubleAttribute ("bpm", 120.0));
-    setLinkEnabled (xml.getBoolAttribute ("link", false));
 
     ++changeCounter;
     return warnings;        // the old plugins are destroyed here, outside the lock
@@ -677,6 +695,7 @@ void Engine::removeSlot (int section, int index)
             ++panicCount;       // its notes would never end
             dead = std::move (c->slots[(size_t) index]);
             c->slots.erase (c->slots.begin() + index);
+            forgetMissingTargets();
         }
     }
 
@@ -707,14 +726,6 @@ void Engine::openEditor (Slot& slot)
 
     slot.window->setVisible (true);
     slot.window->toFront (true);
-}
-
-void Engine::setLinkEnabled (bool shouldBeOn)
-{
-    if (link != nullptr)
-        link->setEnabled (shouldBeOn);
-
-    ++changeCounter;
 }
 
 //==============================================================================
@@ -778,6 +789,7 @@ void Engine::deletePreset (int index)
     {
         const ScopedLock sl (lock);
         ++panicCount;
+        restAll (currentPreset.load());
         dead = std::move (presets[(size_t) index]);
         presets.erase (presets.begin() + index);
 
@@ -830,6 +842,175 @@ void Engine::renamePreset (int index, const String& name)
         presets[(size_t) index]->name = name;
 
     ++changeCounter;
+}
+
+//==============================================================================
+std::vector<std::unique_ptr<StepSequencer>>* Engine::sequencers()
+{
+    auto* p = viewedPreset();
+    return p != nullptr ? &p->sequencers : nullptr;
+}
+
+void Engine::addSequencer()
+{
+    if (auto* list = sequencers())
+    {
+        auto q = std::make_unique<StepSequencer>();
+
+        for (int i = 0; i < StepSequencer::maxSteps; ++i)
+            q->values[(size_t) i] = (i % 4) == 0 ? 1.0f : (i % 4) == 2 ? 0.6f : 0.2f;
+
+        const ScopedLock sl (lock);
+        list->push_back (std::move (q));
+    }
+
+    ++changeCounter;
+}
+
+void Engine::removeSequencer (int index)
+{
+    std::unique_ptr<StepSequencer> dead;
+
+    if (auto* list = sequencers(); list != nullptr && isPositiveAndBelow (index, (int) list->size()))
+    {
+        const ScopedLock sl (lock);
+
+        for (auto& t : (*list)[(size_t) index]->targets)
+            rest (*t, pendingPreset.load());
+
+        dead = std::move ((*list)[(size_t) index]);
+        list->erase (list->begin() + index);
+    }
+
+    ++changeCounter;
+}
+
+bool Engine::addSeqTarget (int index, int section, int uid, int param)
+{
+    auto* list = sequencers();
+    auto* slot = findSlot (section, uid);
+
+    if (list == nullptr || slot == nullptr || ! isPositiveAndBelow (index, (int) list->size())
+         || ! isPositiveAndBelow (param, slot->plugin->getParameters().size()))
+        return false;
+
+    for (auto& q : *list)       // two sequencers on one knob would only fight
+        for (auto& t : q->targets)
+            if (t->section == section && t->slot == uid && t->param == param)
+                return false;
+
+    auto t = std::make_unique<SeqTarget>();
+    t->section = section;
+    t->slot = uid;
+    t->param = param;
+
+    {
+        const ScopedLock sl (lock);
+        (*list)[(size_t) index]->targets.push_back (std::move (t));
+    }
+
+    ++changeCounter;
+    return true;
+}
+
+void Engine::removeSeqTarget (int index, int target)
+{
+    std::unique_ptr<SeqTarget> dead;
+
+    if (auto* list = sequencers(); list != nullptr && isPositiveAndBelow (index, (int) list->size()))
+        if (auto& ts = (*list)[(size_t) index]->targets; isPositiveAndBelow (target, (int) ts.size()))
+        {
+            const ScopedLock sl (lock);
+            rest (*ts[(size_t) target], pendingPreset.load());
+            dead = std::move (ts[(size_t) target]);
+            ts.erase (ts.begin() + target);
+        }
+
+    ++changeCounter;
+}
+
+Slot* Engine::findSlot (int section, int uid, int presetIndex)
+{
+    if (auto* c = chainFor (section, presetIndex))
+        for (auto& s : c->slots)
+            if (s->uid == uid)
+                return s.get();
+
+    return nullptr;
+}
+
+static AudioProcessorParameter* parameterOf (Slot* s, int index)
+{
+    if (s == nullptr || s->plugin == nullptr)
+        return nullptr;
+
+    auto& ps = s->plugin->getParameters();
+    return isPositiveAndBelow (index, ps.size()) ? ps.getUnchecked (index) : nullptr;
+}
+
+void Engine::rest (SeqTarget& t, int presetIndex)
+{
+    if (const float r = t.rest.exchange (-1.0f); r >= 0.0f)
+        if (auto* p = parameterOf (findSlot (t.section, t.slot, presetIndex), t.param))
+            p->setValue (r);
+
+    t.sent = -1.0f;
+}
+
+void Engine::restAll (int presetIndex)
+{
+    if (isPositiveAndBelow (presetIndex, (int) presets.size()))
+        for (auto& q : presets[(size_t) presetIndex]->sequencers)
+            for (auto& t : q->targets)
+                rest (*t, presetIndex);
+}
+
+void Engine::forgetMissingTargets()
+{
+    for (int i = 0; i < (int) presets.size(); ++i)
+        for (auto& q : presets[(size_t) i]->sequencers)
+            q->targets.erase (std::remove_if (q->targets.begin(), q->targets.end(),
+                                              [this, i] (auto& t) { return findSlot (t->section, t->slot, i) == nullptr; }),
+                              q->targets.end());
+}
+
+// audio thread, before each piece of audio
+void Engine::runSequencers (int presetIndex, double beat)
+{
+    for (auto& q : presets[(size_t) presetIndex]->sequencers)
+    {
+        if (q->restart.exchange (false))
+        {
+            const double r = StepSequencer::rateBeats (q->rate.load());
+            q->start = std::round (beat / r) * r;       // step 1 now, still on the grid
+        }
+
+        if (! q->on.load())
+        {
+            q->shownStep = -1;
+            for (auto& t : q->targets) rest (*t, presetIndex);
+            continue;
+        }
+
+        int step = 0;
+        const float v = q->valueAt (beat, &step);
+        q->shownStep = step;
+
+        for (auto& t : q->targets)
+            if (auto* p = parameterOf (findSlot (t->section, t->slot, presetIndex), t->param))
+            {
+                if (t->rest.load() < 0.0f)
+                    t->rest = p->getValue();
+
+                const float lo = t->lo.load(), out = lo + (t->hi.load() - lo) * v;
+
+                if (std::abs (out - t->sent) > 1.0e-4f)
+                {
+                    t->sent = out;
+                    p->setValue (out);
+                }
+            }
+    }
 }
 
 //==============================================================================
@@ -1006,6 +1187,17 @@ void Engine::applyMapping (const MidiMapping& m, int value)
             presets[(size_t) pending]->mix = norm;
             break;
 
+        case MidiMapping::seqOnOff:
+            if (auto& q = presets[(size_t) pending]->sequencers; isPositiveAndBelow (m.index, (int) q.size()))
+                q[(size_t) m.index]->on = m.followValue ? value > 0 : ! q[(size_t) m.index]->on.load();
+            break;
+
+        case MidiMapping::seqRestart:
+            if (trigger)
+                for (auto& q : presets[(size_t) pending]->sequencers)
+                    q->restart = true;
+            break;
+
         case MidiMapping::tapTempo:
             if (trigger)
             {
@@ -1082,7 +1274,7 @@ void Engine::process (AudioBuffer<float>& io, int numIn, int numOut, MidiBuffer&
         if (! handleMidiOnAudioThread (meta.getMessage()))
             forwardMidi.addEvent (meta.getMessage(), meta.samplePosition);
 
-    // ---- tempo: the DAW if it gives one, else Link if enabled, else our own clock ------------
+    // ---- tempo: the DAW if it gives one, else our own clock --------------------------------
     hostBpm = -1.0;
     hostBeatValid = false;
 
@@ -1107,34 +1299,26 @@ void Engine::process (AudioBuffer<float>& io, int numIn, int numOut, MidiBuffer&
     if (req > 0.0 && ! tempoFromHost.load())
         internalBpm = jlimit (20.0, 300.0, req);
 
-    useLinkThisBlock = ! tempoFromHost.load() && isLinkEnabled();
-
-    if (useLinkThisBlock)
-    {
-        link->beginAudio (0);
-
-        if (req > 0.0)
-            link->requestTempo (internalBpm);
-    }
-
     // in-place processing: each chunk reads its input before writing its output
     const float* in[2]  = { numIn  > 0 ? io.getReadPointer (0) : nullptr,
                             numIn  > 1 ? io.getReadPointer (1) : nullptr };
     float*       out[2] = { numOut > 0 ? io.getWritePointer (0) : nullptr,
                             numOut > 1 ? io.getWritePointer (1) : nullptr };
 
-    for (int offset = 0; offset < numSamples; offset += blockSize)
+    // shorter pieces while a sequencer runs, so its steps land within 3 ms even with big buffers
+    const auto& seqs = presets[(size_t) jlimit (0, (int) presets.size() - 1, currentPreset.load())]->sequencers;
+    const bool stepping = std::any_of (seqs.begin(), seqs.end(), [] (auto& q) { return q->on.load() && ! q->targets.empty(); });
+    const int piece = stepping ? jmin (blockSize, 128) : blockSize;
+
+    for (int offset = 0; offset < numSamples; offset += piece)
     {
-        const int n = jmin (blockSize, numSamples - offset);
+        const int n = jmin (piece, numSamples - offset);
         updateTempo (blockStart, offset, n);
         processChunk (in, jmin (numIn, 2), out, jmin (numOut, 2), offset, n);
     }
 
     for (int ch = 2; ch < io.getNumChannels(); ++ch)
         io.clear (ch, 0, numSamples);
-
-    if (useLinkThisBlock)
-        link->endAudio();
 }
 
 void Engine::updateTempo (int64 blockStart, int offset, int n)
@@ -1149,13 +1333,6 @@ void Engine::updateTempo (int64 blockStart, int offset, int n)
         if (hostBeatValid)      // DAW playing: follow its bar position
             beat = hostBeat + offset * tempo / (60.0 * sampleRate);
         // DAW stopped: keep running on our own clock at the DAW's tempo
-    }
-    else if (useLinkThisBlock)
-    {
-        const auto b = link->beatAt ((double) offset / sampleRate);
-        beat = b.beat;
-        tempo = b.bpm;
-        internalBpm = tempo;    // so turning Link off doesn't jump
     }
 
     auto& info = playHead.info;
@@ -1262,6 +1439,8 @@ void Engine::processChunk (const float* const* in, int numIn, float* const* out,
     lastInGain = inGain;
     inLevel = jmax (inLevel.load(), main.getMagnitude (0, n));
 
+    runSequencers (jlimit (0, (int) presets.size() - 1, currentPreset.load()), beatNow.load());
+
     // ---- section 1: always-on input chain ------------------------------------
     inputChain.process (main, n, bus);
 
@@ -1297,6 +1476,9 @@ void Engine::processChunk (const float* const* in, int numIn, float* const* out,
         // notes started inside the old preset end here, for any synth in the output section
         preset.a.releaseNotes (bus.notes, n - 1);
         preset.b.releaseNotes (bus.notes, n - 1);
+
+        if (pend != cur)
+            restAll (cur);
 
         auto& next = *presets[(size_t) pend];
         currentPreset = pend;

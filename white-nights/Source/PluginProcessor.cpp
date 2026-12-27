@@ -18,10 +18,14 @@ WhiteNightsProcessor::WhiteNightsProcessor()
     width = raw (id::width);      texture = raw (id::texture);   autoDb = raw (id::autoDb);   dry = raw (id::dry);
     wet = raw (id::wet);          fsMode = raw (id::fsMode);     freezeP = raw (id::freeze);  releaseP = raw (id::release);
 
+    nextPreset = raw (id::presetNext);
+    prevPreset = raw (id::presetPrev);
+
     for (auto& m : switchMap)   m = -1;
     for (auto& m : knobMap)     m = -1;
     for (auto& p : knobPending) p = -1.0f;
 
+    programs.refresh (presets.names(), presets.current());
     startTimerHz (60);
 }
 
@@ -168,6 +172,10 @@ void WhiteNightsProcessor::handleMidi (const MidiBuffer& midi, bool everyChange,
             continue;
         }
 
+        // a Program Change that isn't anybody's footswitch selects a preset
+        if (m.isProgramChange() && std::none_of (switchMap.begin(), switchMap.end(), [key] (auto& x) { return x.load() == key; }))
+            programs.select (m.getProgramChangeNumber());
+
         for (int a = 0; a < numActions; ++a)
             if (switchMap[(size_t) a].load() == key)
                 fireSwitch (a, on, press, momentary);
@@ -199,6 +207,28 @@ void WhiteNightsProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&
     lastFreeze = fv;
     lastRelease = rv;
 
+    // next / previous preset as parameters, for DAWs that map controllers to parameters.
+    // (The first block only looks: a project saved with one held down mustn't step on loading.)
+    auto stepParam = [this, everyChange] (std::atomic<float>* p, bool& last, int delta)
+    {
+        const bool is = p->load() > 0.5f;
+
+        if (is != last && (is || everyChange))
+            presetSteps += delta;
+
+        last = is;
+    };
+
+    if (! stepsArmed)
+    {
+        stepsArmed = true;
+        lastNextParam = nextPreset->load() > 0.5f;
+        lastPrevParam = prevPreset->load() > 0.5f;
+    }
+
+    stepParam (nextPreset, lastNextParam, 1);
+    stepParam (prevPreset, lastPrevParam, -1);
+
     handleMidi (midi, everyChange, momentary);
     midi.clear();
 
@@ -218,6 +248,9 @@ void WhiteNightsProcessor::timerCallback()
         presets.step (steps);
         ++presetChanged;
     }
+
+    if (programs.poll (presets, *this))
+        ++presetChanged;
 
     for (size_t k = 0; k < knobPending.size(); ++k)
     {
@@ -267,6 +300,7 @@ void WhiteNightsProcessor::setStateInformation (const void* data, int size)
                 knobMap[(size_t) k] = k < kn.size() ? kn[k].getIntValue() : -1;
 
             params.replaceState (tree);
+            programs.restored (presets.names(), presets.current());
             ++presetChanged;
         }
 }

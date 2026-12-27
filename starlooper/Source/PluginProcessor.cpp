@@ -42,6 +42,7 @@ StarLooperProcessor::StarLooperProcessor()
     for (auto& m : midiMap)
         m = -1;
 
+    programs.refresh (presets.names(), presets.current());
     startTimerHz (20);
 }
 
@@ -152,6 +153,10 @@ void StarLooperProcessor::handleMidi (const MidiBuffer& midi, bool everyChange)
             learnAction = -1;
             continue;
         }
+
+        // a Program Change that isn't anybody's footswitch selects a preset
+        if (m.isProgramChange() && std::none_of (midiMap.begin(), midiMap.end(), [key] (auto& x) { return x.load() == key; }))
+            programs.select (m.getProgramChangeNumber());
 
         for (int a = 0; a < numActions; ++a)
             if (midiMap[(size_t) a].load() == key)
@@ -278,6 +283,9 @@ void StarLooperProcessor::timerCallback()
         presets.step (steps);
         ++presetChanged;
     }
+
+    if (programs.poll (presets, *this))
+        ++presetChanged;
 }
 
 AudioProcessorEditor* StarLooperProcessor::createEditor()
@@ -311,6 +319,7 @@ void StarLooperProcessor::setStateInformation (const void* data, int size)
             for (int a = 0; a < numActions; ++a)
                 midiMap[(size_t) a] = a < map.size() ? map[a].getIntValue() : -1;
             params.replaceState (tree);
+            programs.restored (presets.names(), presets.current());
             ++presetChanged;
         }
 }

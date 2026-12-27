@@ -288,6 +288,8 @@ public:
         targetBox.addItem ("Input gain (pedal)",      1 + MidiMapping::inputGain);
         targetBox.addItem ("A/B mix (pedal)",         1 + MidiMapping::abMix);
         targetBox.addItem ("Tap tempo",               1 + MidiMapping::tapTempo);
+        targetBox.addItem ("Sequencer on/off...",     1 + MidiMapping::seqOnOff);
+        targetBox.addItem ("Restart the sequencers",  1 + MidiMapping::seqRestart);
         targetBox.setSelectedId (1 + MidiMapping::slotBypass, dontSendNotification);
         targetBox.onChange = [this] { updateControls (true); };
         addAndMakeVisible (targetBox);
@@ -381,11 +383,11 @@ private:
     {
         const int t = targetBox.getSelectedId() - 1;
         sectionBox.setEnabled (t == MidiMapping::slotBypass);
-        number.setEnabled (t == MidiMapping::slotBypass || t == MidiMapping::presetSelect);
-        follow.setEnabled (t <= MidiMapping::slotBypass || t == MidiMapping::tapTempo);
+        number.setEnabled (t == MidiMapping::slotBypass || t == MidiMapping::presetSelect || t == MidiMapping::seqOnOff);
+        follow.setEnabled (t <= MidiMapping::slotBypass || t == MidiMapping::tapTempo || t >= MidiMapping::seqOnOff);
 
         if (resetFollow)
-            follow.setToggleState (t == MidiMapping::slotBypass || t == MidiMapping::toggleAB, dontSendNotification);
+            follow.setToggleState (t == MidiMapping::slotBypass || t == MidiMapping::toggleAB || t == MidiMapping::seqOnOff, dontSendNotification);
     }
 
     void timerCallback() override
@@ -438,7 +440,8 @@ MainComponent::MainComponent (Engine& e)
       inputView  (e, secInput,  [this] (const String& s) { setStatus (s); }),
       aView      (e, secMidA,   [this] (const String& s) { setStatus (s); }),
       bView      (e, secMidB,   [this] (const String& s) { setStatus (s); }),
-      outputView (e, secOutput, [this] (const String& s) { setStatus (s); })
+      outputView (e, secOutput, [this] (const String& s) { setStatus (s); }),
+      seqPanel   (e, [this] (const String& s) { setStatus (s); })
 {
     using namespace brand::colours;
 
@@ -479,10 +482,13 @@ MainComponent::MainComponent (Engine& e)
     setupDb (inGain, inLabel, -24.0, 24.0, engine.inputGainDb);
     setupDb (master, masterLabel, -60.0, 6.0, engine.masterDb);
 
-    linkBtn.setClickingTogglesState (false);
-    linkBtn.setTooltip ("Ableton Link: follow the tempo of Ableton (or any Link app) on this computer or network");
-    linkBtn.onClick = [this] { engine.setLinkEnabled (! engine.isLinkEnabled()); };
-    addAndMakeVisible (linkBtn);
+    seqBtn.setClickingTogglesState (true);
+    seqBtn.setTooltip ("Show the step sequencers of this preset: they move any knob of any plugin in time");
+    seqBtn.setColour (TextButton::buttonOnColourId, green.withAlpha (0.4f));
+    seqBtn.setColour (TextButton::textColourOnId, text);
+    seqBtn.onClick = [this] { seqPanel.setVisible (seqBtn.getToggleState()); resized(); repaint(); };
+    addAndMakeVisible (seqBtn);
+    addChildComponent (seqPanel);
 
     bpmSlider.setSliderStyle (Slider::LinearBar);
     bpmSlider.setRange (20.0, 300.0, 0.1);
@@ -710,9 +716,9 @@ void MainComponent::resized()
     pluginsBtn.setBounds (top.removeFromLeft (80));   top.removeFromLeft (6);
     midiBtn.setBounds (top.removeFromLeft (90));      top.removeFromLeft (6);
     sessionBtn.setBounds (top.removeFromLeft (84));   top.removeFromLeft (14);
+    seqBtn.setBounds (top.removeFromLeft (100));      top.removeFromLeft (14);
     stereoBtn.setBounds (top.removeFromLeft (120));
 
-    linkBtn.setBounds (top.removeFromRight (140));    top.removeFromRight (12);
     beatArea = top.removeFromRight (14).withSizeKeepingCentre (14, 14);
     top.removeFromRight (12);
     tapBtn.setBounds (top.removeFromRight (50));      top.removeFromRight (6);
@@ -721,6 +727,12 @@ void MainComponent::resized()
 
     status.setBounds (r.removeFromBottom (24));
     r.removeFromTop (10);
+
+    if (seqPanel.isVisible())
+    {
+        seqPanel.setBounds (r.removeFromBottom (jlimit (170, 260, r.getHeight() * 2 / 5)));
+        r.removeFromBottom (6);
+    }
 
     // ---- the three sections ------------------------------------------------------------
     const int side = jmax (210, r.getWidth() * 23 / 100);
@@ -767,6 +779,9 @@ void MainComponent::timerCallback()
     for (auto* v : { &inputView, &aView, &bView, &outputView })
         v->refresh();
 
+    if (seqPanel.isVisible())
+        seqPanel.refresh();
+
     inMeter  = jmax (engine.inLevel.exchange (0.0f),  inMeter * 0.8f);
     outMeter = jmax (engine.outLevel.exchange (0.0f), outMeter * 0.8f);
     repaint (inMeterArea.expanded (2));
@@ -781,12 +796,6 @@ void MainComponent::timerCallback()
     bpmSlider.setEnabled (! fromHost);
     tapBtn.setEnabled (! fromHost);
     tempoLabel.setText (fromHost ? "Tempo from DAW" : "Tempo", dontSendNotification);
-    linkBtn.setVisible (! engine.runningAsPlugin);
-
-    const bool linkOn = engine.isLinkEnabled();
-    const auto peers = linkOn ? (int) engine.link->numPeers() : 0;
-    linkBtn.setButtonText (! linkOn ? "Link: off" : (peers == 0 ? "Link: waiting..." : "Link: " + String (peers) + (peers == 1 ? " app" : " apps")));
-    linkBtn.setColour (TextButton::buttonColourId, linkOn ? (peers > 0 ? green.withAlpha (0.55f) : amber.withAlpha (0.45f)) : panelHi);
 
     const double beatValue = engine.beatNow.load();
     beatStillTicks = beatValue != lastBeatValue ? 0 : beatStillTicks + 1;

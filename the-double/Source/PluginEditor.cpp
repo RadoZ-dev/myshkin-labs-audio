@@ -435,7 +435,7 @@ void TheDoubleEditor::showLearnMenu (int target, Component& where)
     m.addItem (1, knob ? "Learn: move the pedal / knob next..." : "Learn: press the footswitch next...");
     m.addItem (2, "Forget it", proc.getMapping (target) >= 0);
     m.addSeparator();
-    m.addItem (3, "In Ableton you can also use MIDI Map", false, false);
+    m.addItem (3, "Your DAW can also map or automate it as a parameter", false, false);
 
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (&where),
                      [this, target] (int r)

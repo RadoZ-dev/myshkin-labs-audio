@@ -1,6 +1,6 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
-#include "LinkSession.h"
+#include "StepSequencer.h"
 
 namespace rack
 {
@@ -39,6 +39,7 @@ struct Slot
 {
     std::unique_ptr<AudioPluginInstance> plugin;
     PluginDescription desc;
+    int uid = 0;                                // stays with the plugin when it is moved or saved
     std::atomic<bool> bypassed { false };
 
     int numIn = 2, numOut = 2;
@@ -78,6 +79,7 @@ struct Preset
     std::atomic<float> mix     { 0.5f };        // parallel: 0 = only A, 0.5 = both full, 1 = only B
     std::atomic<bool>  bActive { false };       // A/B mode: which chain is heard
     Chain a, b;
+    std::vector<std::unique_ptr<StepSequencer>> sequencers;
 };
 
 //==============================================================================
@@ -88,10 +90,12 @@ struct MidiMapping
         presetSelect = 0, presetNext, presetPrev, toggleAB,
         slotBypass, slotParam, masterVolume, inputGain, abMix,
         tapTempo,
-        slotLevel       // synth volume. Keep new targets at the end: saved sessions store the number
+        slotLevel,      // synth volume
+        seqOnOff,       // index = sequencer of the current preset
+        seqRestart      // Keep new targets at the end: saved sessions store the number
     };
 
-    bool isSwitch() const   { return target <= slotBypass || target == tapTempo; }
+    bool isSwitch() const   { return target <= slotBypass || target == tapTempo || target >= seqOnOff; }
 
     int  cc = -1;
     int  target = slotBypass;
@@ -194,12 +198,9 @@ public:
     bool runningAsPlugin = false;                   // set by the wrapper (false = standalone app)
 
     // ---- tempo -----------------------------------------------------------------------
-    std::unique_ptr<LinkSession> link;
     std::atomic<double> bpm { 120.0 };              // current tempo, for display
     std::atomic<double> requestedBpm { -1.0 };      // set by UI / tap, applied by audio thread
     std::atomic<double> beatNow { 0.0 };            // for the beat light
-    void setLinkEnabled (bool);
-    bool isLinkEnabled() const                      { return link != nullptr && link->isEnabled(); }
 
     // ---- audio (called by the wrapper) ------------------------------------------
     void prepare (double sampleRate, int maxBlockSize);
@@ -237,6 +238,15 @@ public:
     void movePreset (int index, int delta);
     void renamePreset (int index, const String& name);
 
+    // ---- step sequencers of the preset on screen --------------------------------
+    std::vector<std::unique_ptr<StepSequencer>>* sequencers();
+    void addSequencer();
+    void removeSequencer (int index);
+    bool addSeqTarget (int index, int section, int slotUid, int param);
+    void removeSeqTarget (int index, int target);
+    Slot* findSlot (int section, int uid, int presetIndex);
+    Slot* findSlot (int section, int uid)       { return findSlot (section, uid, pendingPreset.load()); }
+
     // ---- MIDI learn -------------------------------------------------------------
     void beginLearn (const MidiMapping& templateMapping);
     void cancelLearn();
@@ -252,6 +262,10 @@ private:
     void processMiddle (Preset&, AudioBuffer<float>& main, int n);
     bool handleMidiOnAudioThread (const MidiMessage&);   // true = GuitaRack used it
     void applyMapping (const MidiMapping&, int value);
+    void runSequencers (int presetIndex, double beat);
+    void rest (SeqTarget&, int presetIndex);             // puts the knob back where it was
+    void restAll (int presetIndex);
+    void forgetMissingTargets();
     Chain* chainFor (int section, int presetIndex);
 
     std::unique_ptr<XmlElement> chainToXml (const Chain&, const String& tag);
@@ -267,7 +281,6 @@ private:
     TapTempo midiTapper;
     double internalBpm = 120.0, internalBeat = 0.0, audioTimeSec = 0.0;
     int64 samplePos = 0;
-    bool useLinkThisBlock = false;
     double hostBpm = -1.0, hostBeat = 0.0;
     bool hostBeatValid = false;
 

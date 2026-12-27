@@ -1,6 +1,7 @@
 #pragma once
 #include "PresetManager.h"
 #include "Brand.h"
+#include "ProgramList.h"
 
 namespace frz
 {
@@ -25,10 +26,10 @@ public:
     bool producesMidi() const override                  { return false; }
     double getTailLengthSeconds() const override        { return 8.0; }
 
-    int getNumPrograms() override                       { return 1; }
-    int getCurrentProgram() override                    { return 0; }
-    void setCurrentProgram (int) override               {}
-    const String getProgramName (int) override          { return {}; }
+    int getNumPrograms() override                       { return mysh::ProgramList::size; }
+    int getCurrentProgram() override                    { return programs.current(); }
+    void setCurrentProgram (int i) override             { programs.select (i); }
+    const String getProgramName (int i) override        { return programs.name (i); }
     void changeProgramName (int, const String&) override {}
 
     void getStateInformation (MemoryBlock&) override;
@@ -39,6 +40,7 @@ public:
     Engine engine;
     PresetManager presets;
     std::atomic<uint32> presetChanged { 0 };
+    mysh::ProgramList programs;                     // Program Change n = preset n + 1
 
     // Built-in MIDI learn (so the MP-100 / an expression pedal works in the standalone app too).
     // Switch actions: 0 FREEZE, 1 RELEASE, 2 next preset, 3 previous preset. Knobs: 100 + index in knobIds.
@@ -61,6 +63,8 @@ private:
                        *tone, *drift, *width, *texture, *autoDb, *dry, *wet, *fsMode, *freezeP, *releaseP;
     float lastFreeze = 0.0f, lastRelease = 0.0f;
     std::atomic<int> presetSteps { 0 };
+    std::atomic<float> *nextPreset = nullptr, *prevPreset = nullptr;
+    bool lastNextParam = false, lastPrevParam = false, stepsArmed = false;
 
     std::array<std::atomic<int>, numActions> switchMap;
     std::array<std::atomic<int>, knobIds.size()> knobMap;           // CC key per knob

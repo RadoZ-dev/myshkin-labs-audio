@@ -503,7 +503,7 @@ void StarLooperEditor::showMidiMenu (int action, Component& target)
     m.addItem (1, "Learn: press the footswitch next...");
     m.addItem (2, "Forget the footswitch", proc.getMapping (action) >= 0);
     m.addSeparator();
-    m.addItem (3, "In Ableton you can also use MIDI Map on the footswitch parameters", false, false);
+    m.addItem (3, "Your DAW can also map or automate it as a parameter", false, false);
 
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (&target),
                      [this, action] (int r)

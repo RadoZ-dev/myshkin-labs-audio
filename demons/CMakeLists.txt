@@ -1,11 +1,11 @@
 cmake_minimum_required(VERSION 3.22)
-project(Demons VERSION 0.1.0 LANGUAGES C CXX)
+project(Demons VERSION 0.1.1 LANGUAGES C CXX)
 
 # Shared JUCE + Myshkin Labs branding setup (also works when this folder is built on its own)
 include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/MyshkinDependencies.cmake)
 
 juce_add_plugin(Demons
-    VERSION 0.1.0
+    VERSION 0.1.1
     PRODUCT_NAME "Demons"
     COMPANY_NAME "Myshkin Labs"
     COMPANY_WEBSITE "https://www.myshkinlabs.dev"

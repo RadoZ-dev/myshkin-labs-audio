@@ -1,6 +1,7 @@
 #pragma once
 #include "PresetManager.h"
 #include "Brand.h"
+#include "ProgramList.h"
 
 namespace dbl
 {
@@ -28,10 +29,10 @@ public:
     bool producesMidi() const override                  { return true; }
     double getTailLengthSeconds() const override        { return 0.5; }
 
-    int getNumPrograms() override                       { return 1; }
-    int getCurrentProgram() override                    { return 0; }
-    void setCurrentProgram (int) override               {}
-    const String getProgramName (int) override          { return {}; }
+    int getNumPrograms() override                       { return mysh::ProgramList::size; }
+    int getCurrentProgram() override                    { return programs.current(); }
+    void setCurrentProgram (int i) override             { programs.select (i); }
+    const String getProgramName (int i) override        { return programs.name (i); }
     void changeProgramName (int, const String&) override {}
 
     void getStateInformation (MemoryBlock&) override;
@@ -42,6 +43,7 @@ public:
     Engine engine;
     PresetManager presets;
     std::atomic<uint32> presetChanged { 0 };
+    mysh::ProgramList programs;                     // Program Change n = preset n + 1
 
     // Built-in MIDI learn. Switches: tracking on/off, hold, next / previous preset. Knobs: 100 + index in knobIds.
     static constexpr int numActions = 4, actActive = 0, actHold = 1, actNext = 2, actPrev = 3, knobBase = 100;
@@ -67,6 +69,8 @@ private:
     // A footswitch acts on the sound at once; the parameter (and the screen) follow on the message thread.
     std::array<std::atomic<int>, 2> wanted;                         // -1 = nothing, 0 / 1 = new state
     std::atomic<int> presetSteps { 0 };
+    std::atomic<float> *nextPreset = nullptr, *prevPreset = nullptr;
+    bool lastNextParam = false, lastPrevParam = false, stepsArmed = false;
     std::atomic<bool> resetRequested { false };
 
     std::array<std::atomic<int>, numActions> switchMap;

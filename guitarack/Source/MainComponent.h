@@ -1,6 +1,7 @@
 #pragma once
 #include "Engine.h"
 #include "Brand.h"
+#include "SequencerPanel.h"
 
 namespace rack
 {
@@ -68,7 +69,7 @@ private:
 
     TextButton audioBtn { "Audio / MIDI" }, pluginsBtn { "Plugins" }, midiBtn { "MIDI map" }, sessionBtn { "Session" };
     ToggleButton stereoBtn { "Stereo in" };
-    TextButton linkBtn { "Link" }, tapBtn { "Tap" };
+    TextButton seqBtn { "Sequencers" }, tapBtn { "Tap" };
     Slider bpmSlider;
     Label tempoLabel { {}, "Tempo" };
     Rectangle<int> beatArea;
@@ -87,6 +88,7 @@ private:
     StringArray presetNames;
 
     ChainView inputView, aView, bView, outputView;
+    SequencerPanel seqPanel;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
 };

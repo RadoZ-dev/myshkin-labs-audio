@@ -8,7 +8,7 @@
 using namespace juce;
 
 static int failures = 0;
-#define CHECK(c, m) do { if (c) std::cout << "  ok   " << m << "\n"; else { std::cout << "  FAIL " << m << "\n"; ++failures; } } while (0)
+#define CHECK(c, m) do { if (c) std::cout << "  ok   " << (m) << "\n"; else { std::cout << "  FAIL " << (m) << "\n"; ++failures; } } while (0)
 
 struct Host : AudioPlayHead
 {
@@ -67,6 +67,7 @@ template <class P> void commonChecks (int onSwitch, int stateSwitch, const char*
     }
     CHECK (loadsAll, "every factory preset loads the values it names");
 
+    p.setParameter (stateId, 0);
     p.learn (stateSwitch); r.cc (30, 127);
     CHECK (p.getMapping (stateSwitch) >= 0 && ! p.switchOn (stateSwitch), "footswitch learned");
     r.cc (30, 0); CHECK (p.switchOn (stateSwitch), "acts at once");
@@ -82,11 +83,30 @@ template <class P> void commonChecks (int onSwitch, int stateSwitch, const char*
     p.learn (p.nextTarget()); r.cc (31, 127); const auto before = p.presets.current(); r.cc (31, 0); r.cc (31, 127); p.timerCallback();
     CHECK (p.presets.current() != before, "footswitch steps through presets");
 
+    // Program Changes: as MIDI, and as a DAW delivers them to a VST3
+    const auto all = p.presets.names();
+    r.m.addEvent (MidiMessage::programChange (1, 2), 0); r.rest (0.003); p.timerCallback();
+    CHECK (p.presets.current() == all[2] && p.getCurrentProgram() == 2, "Program Change 2 loads the third preset");
+    p.setCurrentProgram (0); p.timerCallback(); CHECK (p.presets.current() == all[0] && p.getProgramName (0) == all[0], "a DAW's program parameter does the same");
+    p.setCurrentProgram (100); p.timerCallback(); CHECK (p.presets.current() == all[0], "a number without a preset changes nothing");
+    p.learn (stateSwitch); r.m.addEvent (MidiMessage::programChange (1, 1), 0); r.rest (0.003); const bool was = p.switchOn (stateSwitch);
+    r.m.addEvent (MidiMessage::programChange (1, 1), 0); r.rest (0.003); p.timerCallback(); CHECK (p.presets.current() == all[0] && p.switchOn (stateSwitch) != was, "a Program Change learned as a footswitch isn't a preset");
+    p.setParameter (stateId, 0); p.setParameter (mysh::nextId, 1); r.rest (0.003); p.timerCallback(); CHECK (p.presets.current() == all[1], "'Next preset' as a parameter"); p.setParameter (mysh::nextId, 0); r.rest (0.003); p.timerCallback();
+
     p.presets.load (p.spec.factory[1].name);
     MemoryBlock mb; p.getStateInformation (mb); P q; q.setStateInformation (mb.getData(), (int) mb.getSize()); bool same = true;
     for (int i = 0; i < p.getParameters().size(); ++i) same &= std::abs (p.getParameters()[i]->getValue() - q.getParameters()[i]->getValue()) < 0.001f;
     CHECK (same && q.getMapping (stateSwitch) == p.getMapping (stateSwitch) && q.getMapping (knob) == p.getMapping (knob), "everything saved with the project");
 
+    {
+        double worst = 0;
+        for (auto& f : p.spec.factory)
+        {
+            Rig<P> c; c.p.presets.load (f.name); const auto x = pluck (45, 5.0); c.play (x); const auto t = Time::getMillisecondCounterHiRes(); c.play (x);
+            worst = std::max (worst, (Time::getMillisecondCounterHiRes() - t) / 50.0);
+        }
+        std::cout << "  info CPU, heaviest preset: " << worst << "% of one core\n";
+    }
     Rig<P> off; off.set (onId, 0); off.rest (0.3); const size_t from = off.L.size(); const auto x = sine (330, 0.5); off.play (x); float diff = 0;
     for (size_t i = 0; i < x.size(); ++i) diff = std::max (diff, std::abs (off.L[from + i] - x[i]));
     CHECK (diff < 0.001f && onSwitch >= 0, "switched off, the guitar passes through untouched");

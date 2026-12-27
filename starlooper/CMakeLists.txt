@@ -1,11 +1,11 @@
 cmake_minimum_required(VERSION 3.22)
-project(StarLooper VERSION 0.1.1 LANGUAGES C CXX)
+project(StarLooper VERSION 0.1.2 LANGUAGES C CXX)
 
 # Shared JUCE + Myshkin Labs branding setup (also works when this folder is built on its own)
 include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/MyshkinDependencies.cmake)
 
 juce_add_plugin(StarLooper
-    VERSION 0.1.1
+    VERSION 0.1.2
     PRODUCT_NAME "StarLooper"
     COMPANY_NAME "Myshkin Labs"
     COMPANY_WEBSITE "https://www.myshkinlabs.dev"
