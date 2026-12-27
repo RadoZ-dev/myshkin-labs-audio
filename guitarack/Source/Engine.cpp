@@ -106,20 +106,31 @@ static void addNewEvents (MidiBuffer& dest, const MidiBuffer& src, const MidiBuf
 }
 
 //==============================================================================
+bool Slot::hasSidechain() const
+{
+    return plugin != nullptr && ! desc.isInstrument && plugin->getBusCount (true) > 1;
+}
+
 void Slot::configureLayout()
 {
-    auto tryLayout = [this] (const AudioChannelSet& in, const AudioChannelSet& out)
+    auto tryLayout = [this] (const AudioChannelSet& in, const AudioChannelSet& out, const AudioChannelSet& mic = AudioChannelSet::disabled())
     {
         AudioProcessor::BusesLayout l;
 
         for (int i = 0; i < plugin->getBusCount (true); ++i)
-            l.inputBuses.add (i == 0 ? in : AudioChannelSet::disabled());
+            l.inputBuses.add (i == 0 ? in : i == 1 ? mic : AudioChannelSet::disabled());
 
         for (int i = 0; i < plugin->getBusCount (false); ++i)
             l.outputBuses.add (i == 0 ? out : AudioChannelSet::disabled());
 
         return plugin->setBusesLayout (l);
     };
+
+    const auto mono = AudioChannelSet::mono(), stereo = AudioChannelSet::stereo();
+
+    if (hearsMic && hasSidechain())
+        if (tryLayout (stereo, stereo, stereo) || tryLayout (stereo, stereo, mono) || tryLayout (mono, stereo, mono) || tryLayout (mono, mono, mono))
+            return;
 
     if (tryLayout (AudioChannelSet::stereo(), AudioChannelSet::stereo())) return;
     if (tryLayout (AudioChannelSet::mono(),   AudioChannelSet::stereo())) return;
@@ -135,6 +146,7 @@ void Slot::prepare (double sampleRate, int blockSize)
 
     numIn  = plugin->getTotalNumInputChannels();
     numOut = plugin->getTotalNumOutputChannels();
+    mainIn = plugin->getBusCount (true) > 0 ? jmin (numIn, plugin->getMainBusNumInputChannels()) : numIn;
     scratch.setSize (jmax (2, numIn, numOut), blockSize);
     wasActive = false;
 
@@ -193,18 +205,22 @@ void Slot::process (AudioBuffer<float>& stereo, int n, MidiBus& bus)
 
     if (! isSynth)
     {
-        if (numIn == 1)
+        if (mainIn == 1)
         {
             view.copyFrom (0, 0, stereo, 0, 0, n);
             view.addFrom  (0, 0, stereo, 1, 0, n);
             view.applyGain (0, 0, n, 0.5f);
         }
-        else if (numIn >= 2)
+        else if (mainIn >= 2)
         {
             view.copyFrom (0, 0, stereo, 0, 0, n);
             view.copyFrom (1, 0, stereo, 1, 0, n);
         }
     }
+
+    if (hearsMic && bus.mic != nullptr)
+        for (int c = mainIn; c < numIn; ++c)
+            view.copyFrom (c, 0, bus.mic, n);
 
     // Each plugin gets its own copy (plugins may change or clear the buffer). Notes made inside the
     // rack go only to synths and MIDI plugins: an effect waiting for MIDI learn shouldn't learn your solo.
@@ -339,6 +355,8 @@ String MidiMapping::describe() const
         case tapTempo:      t = "Tap tempo"; break;
         case seqOnOff:      t = "Sequencer " + String (index + 1) + " on/off"; break;
         case seqRestart:    t = "Restart the sequencers"; break;
+        case micOnOff:      t = "Mic in the output on/off"; break;
+        case micVolume:     t = "Mic volume"; break;
         case slotLevel:     t = Engine::sectionName (section) + " slot " + String (index + 1) + " synth volume"; break;
         default:            t = "?"; break;
     }
@@ -423,6 +441,7 @@ std::unique_ptr<Slot> Engine::createSlot (const PluginDescription& desc, String&
     slot->desc = desc;
     slot->plugin = std::move (instance);
     slot->plugin->setPlayHead (&playHead);
+    slot->hearsMic = desc.manufacturerName == "Myshkin Labs" && slot->hasSidechain();       // ours are made for it; others: slot menu
     slot->configureLayout();
     slot->prepare (sampleRate, blockSize);
     return slot;
@@ -437,6 +456,10 @@ std::unique_ptr<XmlElement> Engine::chainToXml (const Chain& c, const String& ta
         auto* e = xml->createNewChildElement ("Slot");
         e->setAttribute ("bypassed", s->bypassed.load());
         e->setAttribute ("uid", s->uid);
+
+        if (s->hasSidechain())
+            e->setAttribute ("mic", s->hearsMic);
+
 
         if (s->isSynth)
             e->setAttribute ("level", (double) s->level.load());
@@ -471,6 +494,14 @@ void Engine::chainFromXml (Chain& c, const XmlElement* xml, StringArray& warning
         {
             warnings.add (desc.name + ": " + error);
             continue;
+        }
+
+        if (slot->hasSidechain() && e->hasAttribute ("mic") && e->getBoolAttribute ("mic") != slot->hearsMic)
+        {
+            slot->hearsMic = ! slot->hearsMic;
+            slot->plugin->releaseResources();
+            slot->configureLayout();
+            slot->prepare (sampleRate, blockSize);
         }
 
         if (auto* st = e->getChildByName ("State"))
@@ -533,7 +564,8 @@ std::unique_ptr<XmlElement> Engine::toXml()
     xml->setAttribute ("currentPreset", pendingPreset.load());
     xml->setAttribute ("inputGainDb", (double) inputGainDb.load());
     xml->setAttribute ("masterDb", (double) masterDb.load());
-    xml->setAttribute ("stereoInput", stereoInput.load());
+    xml->setAttribute ("micGainDb", (double) micGainDb.load());
+    xml->setAttribute ("micToOutput", micToOutput.load());
     xml->setAttribute ("bpm", internalBpm);
 
     xml->addChildElement (chainToXml (inputChain, "Input").release());
@@ -623,7 +655,8 @@ StringArray Engine::restore (const XmlElement& xml)
 
     inputGainDb = (float) xml.getDoubleAttribute ("inputGainDb", 0.0);
     masterDb    = (float) xml.getDoubleAttribute ("masterDb", 0.0);
-    stereoInput = xml.getBoolAttribute ("stereoInput", false);
+    micGainDb   = (float) xml.getDoubleAttribute ("micGainDb", 0.0);
+    micToOutput = xml.getBoolAttribute ("micToOutput", false);
     requestedBpm = jlimit (20.0, 300.0, xml.getDoubleAttribute ("bpm", 120.0));
 
     ++changeCounter;
@@ -717,6 +750,18 @@ void Engine::moveSlot (int section, int index, int delta)
     }
 
     ++changeCounter;
+}
+
+void Engine::setHearsMic (Slot& slot, bool shouldHear)
+{
+    if (! slot.hasSidechain() || slot.hearsMic == shouldHear)
+        return;
+
+    const ScopedLock sl (lock);         // a plugin can't be playing while its inputs change
+    slot.hearsMic = shouldHear;
+    slot.plugin->releaseResources();
+    slot.configureLayout();
+    slot.prepare (sampleRate, blockSize);
 }
 
 void Engine::openEditor (Slot& slot)
@@ -1187,6 +1232,14 @@ void Engine::applyMapping (const MidiMapping& m, int value)
             presets[(size_t) pending]->mix = norm;
             break;
 
+        case MidiMapping::micOnOff:
+            micToOutput = m.followValue ? value > 0 : ! micToOutput.load();
+            break;
+
+        case MidiMapping::micVolume:
+            micGainDb = value == 0 ? -60.0f : jmax (-60.0f, Decibels::gainToDecibels (norm * norm * 2.0f));
+            break;
+
         case MidiMapping::seqOnOff:
             if (auto& q = presets[(size_t) pending]->sequencers; isPositiveAndBelow (m.index, (int) q.size()))
                 q[(size_t) m.index]->on = m.followValue ? value > 0 : ! q[(size_t) m.index]->on.load();
@@ -1229,6 +1282,8 @@ void Engine::prepare (double sr, int maxBlock)
 
     inputNotes.clear();
     sideBuf.setSize (2, blockSize);
+    micBuf.setSize (1, blockSize);
+    micBuf.clear();
     mainBuf.clear();
     sideBuf.clear();
 
@@ -1429,10 +1484,18 @@ void Engine::processChunk (const float* const* in, int numIn, float* const* out,
     }
     else
     {
-        const bool stereo = stereoInput.load() && numIn > 1 && in[1] != nullptr;
-        main.copyFrom (0, 0, in[0] + offset, n);
-        main.copyFrom (1, 0, (stereo ? in[1] : in[0]) + offset, n);
+        main.copyFrom (0, 0, in[0] + offset, n);        // the guitar, in the centre
+        main.copyFrom (1, 0, in[0] + offset, n);
     }
+
+    if (numIn > 1 && in[1] != nullptr)  micBuf.copyFrom (0, 0, in[1] + offset, n);
+    else                                micBuf.clear (0, n);
+
+    const float micGain = Decibels::decibelsToGain (micGainDb.load(), -60.0f);
+    micBuf.applyGainRamp (0, n, lastMicGain, micGain);
+    lastMicGain = micGain;
+    micLevel = jmax (micLevel.load(), micBuf.getMagnitude (0, n));
+    bus.mic = micBuf.getReadPointer (0);
 
     const float inGain = Decibels::decibelsToGain (inputGainDb.load(), -60.0f);
     main.applyGainRamp (0, n, lastInGain, inGain);
@@ -1501,6 +1564,15 @@ void Engine::processChunk (const float* const* in, int numIn, float* const* out,
 
     for (const auto e : notesFromInput)
         inputNotes.update (e.getMessage());
+
+    // the microphone itself, past all the effects
+    const float micOut = micToOutput.load() ? 1.0f : 0.0f;
+
+    if (micOut > 0.0f || lastMicOut > 0.0f)
+        for (int ch = 0; ch < 2; ++ch)
+            main.addFromWithRamp (ch, 0, micBuf.getReadPointer (0), n, lastMicOut, micOut);
+
+    lastMicOut = micOut;
 
     const float master = Decibels::decibelsToGain (masterDb.load(), -60.0f);
     main.applyGainRamp (0, n, lastMaster, master);

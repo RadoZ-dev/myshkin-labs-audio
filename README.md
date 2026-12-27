@@ -15,6 +15,7 @@ Guitar plugins and live tools by **Myshkin Labs** ([myshkinlabs.dev](https://www
 | [**Netochka**](netochka/) | Sympathetic strings, tubes and bars that answer your guitar. | VST3 + standalone |
 | [**Raskol**](raskol/) | Experimental looper: cuts a loop at the transients, plays the pieces from Launchpad pads with random glitches. | VST3 + standalone |
 | [**Prince**](prince/) | Attack and decay for every note you pick: swells, backwards tape, bowed and staccato sounds, with a fuzz. | VST3 + standalone |
+| [**The Grand Inquisitor**](inquisitor/) | Vocoder, 8 to 256 bands: your voice shapes the guitar, a synth or a chord. | VST3 + standalone |
 
 Each folder has its own README with the details.
 
@@ -71,6 +72,7 @@ brothers/         Brothers source, icon, README
 netochka/         Netochka source, icon, README
 raskol/           Raskol source, icon, README
 prince/           Prince source, icon, README
+inquisitor/       The Grand Inquisitor source, icon, README
 tests/            test programs for all of them
 ```
 

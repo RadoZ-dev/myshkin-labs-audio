@@ -32,6 +32,7 @@ struct Spec
     std::vector<const char*> knobs;         // parameters a pedal can learn
     std::vector<const char*> notInPresets;
     std::vector<FactoryPreset> factory;
+    bool sidechain = false;                 // a second input, e.g. for a voice
 };
 
 inline constexpr const char* fsModeId = "fsMode";
@@ -93,6 +94,8 @@ public:
     virtual void onTimer() {}                           // message thread, 60 Hz
     virtual void noteReceived (const MidiMessage&) {}   // audio thread: a note that isn't anybody's footswitch
 
+    const AudioBuffer<float>* side = nullptr;           // in render(): the sidechain, if it's connected
+
     float value (const char* pid) const                 { return params.getRawParameterValue (pid)->load(); }
     bool switchOn (int index) const;                    // footswitches count at once, before the screen follows
     void setParameter (const char* pid, float plainValue);
@@ -140,6 +143,7 @@ protected:
     void setSwitch (int index, bool on)                 { wanted[(size_t) index] = on ? 1 : 0; }
 
 private:
+    static BusesProperties buses (bool sidechain);
     enum SwitchMode { everyMessage = 0, pressFlips, whileHeld };
 
     void timerCallback() override;

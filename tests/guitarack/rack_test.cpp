@@ -102,9 +102,10 @@ int main()
 
     run(); run();
     CHECK (near (L(), 60.0f) && near (R(), 60.0f));                      // mono guitar -> both sides, chunked 200 > 64
-    e.stereoInput = true; run (nullptr, 2); run (nullptr, 2);
-    CHECK (near (L(), 60.0f) && near (R(), 15.0f));                      // stereo pair: input 2 kept separate
-    e.stereoInput = false;
+    run (nullptr, 2); run (nullptr, 2); CHECK (near (L(), 60.0f) && near (R(), 60.0f) && near (e.micLevel.load(), 0.25f));      // the mic on input 2 stays out of it
+    e.micToOutput = true; run (nullptr, 2); run (nullptr, 2); CHECK (near (L(), 60.25f) && near (R(), 60.25f));      // ...and is added after all the effects
+    e.micGainDb = 6.0206f; run (nullptr, 2); run (nullptr, 2); CHECK (near (L(), 60.5f)); e.micGainDb = 0.0f;
+    run (nullptr, 1); run (nullptr, 1); CHECK (near (L(), 60.0f)); e.micToOutput = false; run (nullptr, 2);
 
     e.presets[0]->mode = modeParallel; run(); run(); CHECK (near (L(), 160.0f));
     CHECK (e.pathLatency.load() == 10);                                  // reported plugin latency
@@ -298,6 +299,35 @@ int main()
         g.presets[2]->mode = modeParallel; auto* sb = addSynth (g.presets[2]->b); g.selectPreset (2); rest (0.1); const int before = so->ons;
         play (pluck (52, 0.3)); CHECK (so->ons == before + 1 && sb->ons == 0); rest (0.4); CHECK (so->down == 0);
         std::cout << "guitar -> The Double -> synths inside GuitaRack checked\n";
+    }
+    // ---- the mic on input 2 reaches the plugins that listen to it, and nothing else ----
+    for (const char* path : { INQUISITOR_VST3, STARLOOPER_VST3 })
+    {
+        Engine g; g.prepare (48000.0, 64); gE = &g; VST3PluginFormat fmt; OwnedArray<PluginDescription> found; fmt.findAllTypesForFile (found, path); CHECK (found.size() == 1);
+        const auto err = g.addPlugin (secOutput, *found[0]); CHECK (err.isEmpty()); if (err.isNotEmpty()) { std::cout << err << "\n"; continue; }
+        auto& s = *g.outputChain.slots[0]; CHECK (s.hasSidechain() && s.hearsMic && s.mainIn == 2 && s.numIn == 4);
+        auto set = [&] (const String& n, float v) { bool ok = false; for (auto* q : s.plugin->getParameters()) if (q->getName (64) == n) { q->setValueNotifyingHost (v); ok = true; } CHECK (ok); };
+        AudioBuffer<float> b (2, 256); MidiBuffer m; int64 t = 0; float peak = 0;
+        auto play = [&] (int blocks, bool guitar, bool mic) { peak = 0; for (int k = 0; k < blocks; ++k) { for (int i = 0; i < 256; ++i, ++t) { const double x = (double) t / 48000; float saw = 0, voice = 0; for (int h = 1; h < 40; ++h) { saw += (float) std::sin (2 * M_PI * 110 * h * x) / (float) h; voice += (float) std::sin (2 * M_PI * 150 * h * x) / (float) h; } b.setSample (0, i, guitar ? 0.2f * saw : 0.0f); b.setSample (1, i, mic ? 0.15f * voice : 0.0f); } g.process (b, 2, 2, m, nullptr); m.clear(); if (k > blocks / 2) peak = std::max (peak, b.getMagnitude (0, 0, 256)); } };
+        if (String (path) == String (INQUISITOR_VST3))
+        {
+            play (100, true, false); CHECK (peak < 1e-3f); play (100, true, true); const float speaks = peak; CHECK (speaks > 0.05f);
+            g.setHearsMic (s, false); CHECK (s.numIn == 2);
+            g.setHearsMic (s, true); play (100, true, true); CHECK (peak > 0.05f);
+            Engine h; h.prepare (48000.0, 64); auto xml = g.toXml(); g.setHearsMic (s, false); auto off = g.toXml(); h.restore (*xml); CHECK (h.outputChain.slots[0]->hearsMic); h.restore (*off); CHECK (! h.outputChain.slots[0]->hearsMic && h.outputChain.slots[0]->numIn == 2);
+            std::cout << "The Grand Inquisitor inside GuitaRack hears the mic: peak " << speaks << "\n";
+        }
+        else
+        {
+            // loop only the mic, while the guitar plays too
+            AudioProcessorParameter *in = nullptr, *rec = nullptr;
+            for (auto* q : s.plugin->getParameters()) { const auto n = q->getName (64); if (in == nullptr && n.containsIgnoreCase ("input")) in = q; if (rec == nullptr && n.containsIgnoreCase ("rec") && n.containsIgnoreCase ("footswitch")) rec = q; }
+            CHECK (in != nullptr && rec != nullptr); if (in == nullptr || rec == nullptr) continue;
+            CHECK (in->getText (1.0f, 40).containsIgnoreCase ("side")); in->setValueNotifyingHost (1.0f); set ("Dry through", 0.0f); set ("Tempo", 1.0f); play (4, true, true);
+            rec->setValueNotifyingHost (1.0f); play (200, true, true); CHECK (peak < 1e-3f); rec->setValueNotifyingHost (0.0f); play (4, false, false); std::vector<float> x; for (int k = 0; k < 100; ++k) { play (1, false, false); for (int i = 0; i < 256; ++i) x.push_back (b.getSample (0, i)); }
+            auto level = [&] (double f) { double c = 0, d = 0; for (size_t i = 0; i < 24000; ++i) { c += x[i] * std::cos (2 * M_PI * f * (double) i / 48000); d += x[i] * std::sin (2 * M_PI * f * (double) i / 48000); } return std::sqrt (c * c + d * d) / 12000; };
+            CHECK (level (150) > 0.05 && level (110) < 0.02 * level (150)); std::cout << "StarLooper inside GuitaRack loops the mic alone: voice " << level (150) << ", guitar " << level (110) << "\n";
+        }
     }
     // ---- step sequencers ----
     {

@@ -68,7 +68,10 @@ private:
     std::unique_ptr<FileChooser> chooser;
 
     TextButton audioBtn { "Audio / MIDI" }, pluginsBtn { "Plugins" }, midiBtn { "MIDI map" }, sessionBtn { "Session" };
-    ToggleButton stereoBtn { "Stereo in" };
+    TextButton micBtn { "Mic out" };
+    Slider micGain;
+    float micMeter = 0.0f;
+    Rectangle<int> micMeterArea;
     TextButton seqBtn { "Sequencers" }, tapBtn { "Tap" };
     Slider bpmSlider;
     Label tempoLabel { {}, "Tempo" };

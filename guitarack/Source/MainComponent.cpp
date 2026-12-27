@@ -74,6 +74,9 @@ struct ChainView::Row final : public Component
         if (slot.isSynth)
             m.addItem (6, "MIDI learn: synth volume (expression pedal)");
 
+        if (slot.hasSidechain())
+            m.addItem (7, "Hears the mic (input 2 to its sidechain)", true, slot.hearsMic);
+
         m.addSubMenu ("MIDI learn: parameter (expression pedal)", params, params.getNumItems() > 0);
         m.addSeparator();
         m.addItem (3, "Move up", index > 0);
@@ -242,6 +245,7 @@ void ChainView::handleMenu (int index, Slot* slot, int result)
     else if (result == 3)   engine.moveSlot (section, index, -1);
     else if (result == 4)   engine.moveSlot (section, index, 1);
     else if (result == 5)   engine.removeSlot (section, index);
+    else if (result == 7)   engine.setHearsMic (*slot, ! slot->hearsMic);
     else if (result == 6)
     {
         m.target = MidiMapping::slotLevel;
@@ -290,6 +294,8 @@ public:
         targetBox.addItem ("Tap tempo",               1 + MidiMapping::tapTempo);
         targetBox.addItem ("Sequencer on/off...",     1 + MidiMapping::seqOnOff);
         targetBox.addItem ("Restart the sequencers",  1 + MidiMapping::seqRestart);
+        targetBox.addItem ("Mic in the output on/off", 1 + MidiMapping::micOnOff);
+        targetBox.addItem ("Mic volume (pedal)",      1 + MidiMapping::micVolume);
         targetBox.setSelectedId (1 + MidiMapping::slotBypass, dontSendNotification);
         targetBox.onChange = [this] { updateControls (true); };
         addAndMakeVisible (targetBox);
@@ -384,10 +390,10 @@ private:
         const int t = targetBox.getSelectedId() - 1;
         sectionBox.setEnabled (t == MidiMapping::slotBypass);
         number.setEnabled (t == MidiMapping::slotBypass || t == MidiMapping::presetSelect || t == MidiMapping::seqOnOff);
-        follow.setEnabled (t <= MidiMapping::slotBypass || t == MidiMapping::tapTempo || t >= MidiMapping::seqOnOff);
+        follow.setEnabled (t <= MidiMapping::slotBypass || t == MidiMapping::tapTempo || (t >= MidiMapping::seqOnOff && t <= MidiMapping::micOnOff));
 
         if (resetFollow)
-            follow.setToggleState (t == MidiMapping::slotBypass || t == MidiMapping::toggleAB || t == MidiMapping::seqOnOff, dontSendNotification);
+            follow.setToggleState (t == MidiMapping::slotBypass || t == MidiMapping::toggleAB || t == MidiMapping::seqOnOff || t == MidiMapping::micOnOff, dontSendNotification);
     }
 
     void timerCallback() override
@@ -462,9 +468,13 @@ MainComponent::MainComponent (Engine& e)
     sessionBtn.onClick = [this] { showSessionMenu(); };
     sessionBtn.setTooltip ("Save or open a session file (e.g. one per gig type). Inside a DAW, the project also saves everything.");
 
-    stereoBtn.setTooltip ("Off: input 1 (guitar) feeds both sides. On: inputs 1 and 2 as a stereo pair.");
-    stereoBtn.onClick = [this] { engine.stereoInput = stereoBtn.getToggleState(); };
-    addAndMakeVisible (stereoBtn);
+    micBtn.setClickingTogglesState (true);
+    micBtn.setColour (TextButton::buttonOnColourId, amber.withAlpha (0.4f));
+    micBtn.setColour (TextButton::textColourOnId, text);
+    micBtn.setTooltip ("Input 2 is the microphone. It never goes through the guitar effects.\n"
+                       "On: you hear it directly.  Off: only plugins that listen to it do (The Grand Inquisitor, StarLooper)");
+    micBtn.onClick = [this] { engine.micToOutput = micBtn.getToggleState(); };
+    addAndMakeVisible (micBtn);
 
     auto setupDb = [this] (Slider& s, Label& l, double lo, double hi, std::atomic<float>& target)
     {
@@ -481,6 +491,9 @@ MainComponent::MainComponent (Engine& e)
 
     setupDb (inGain, inLabel, -24.0, 24.0, engine.inputGainDb);
     setupDb (master, masterLabel, -60.0, 6.0, engine.masterDb);
+    setupDb (micGain, inLabel, -60.0, 30.0, engine.micGainDb);
+    micGain.setTooltip ("Microphone volume (input 2)");
+    micGain.setSkewFactorFromMidPoint (-6.0);
 
     seqBtn.setClickingTogglesState (true);
     seqBtn.setTooltip ("Show the step sequencers of this preset: they move any knob of any plugin in time");
@@ -654,6 +667,7 @@ void MainComponent::paint (Graphics& g)
 
     drawMeter (inMeterArea, inMeter);
     drawMeter (outMeterArea, outMeter);
+    drawMeter (micMeterArea, micMeter);
 
     // ---- beat light: neon on the downbeat, green on other beats --------------------------
     const double beat = engine.beatNow.load();
@@ -717,13 +731,15 @@ void MainComponent::resized()
     midiBtn.setBounds (top.removeFromLeft (90));      top.removeFromLeft (6);
     sessionBtn.setBounds (top.removeFromLeft (84));   top.removeFromLeft (14);
     seqBtn.setBounds (top.removeFromLeft (100));      top.removeFromLeft (14);
-    stereoBtn.setBounds (top.removeFromLeft (120));
+    micBtn.setBounds (top.removeFromLeft (76));       top.removeFromLeft (4);
+    micGain.setBounds (top.removeFromLeft (90));      top.removeFromLeft (6);
+    micMeterArea = top.removeFromLeft (46).reduced (0, 9);
 
     beatArea = top.removeFromRight (14).withSizeKeepingCentre (14, 14);
     top.removeFromRight (12);
     tapBtn.setBounds (top.removeFromRight (50));      top.removeFromRight (6);
     bpmSlider.setBounds (top.removeFromRight (130));  top.removeFromRight (6);
-    tempoLabel.setBounds (top.removeFromRight (120));
+    tempoLabel.setBounds (top.removeFromRight (jmin (120, top.getWidth())));
 
     status.setBounds (r.removeFromBottom (24));
     r.removeFromTop (10);
@@ -784,6 +800,8 @@ void MainComponent::timerCallback()
 
     inMeter  = jmax (engine.inLevel.exchange (0.0f),  inMeter * 0.8f);
     outMeter = jmax (engine.outLevel.exchange (0.0f), outMeter * 0.8f);
+    micMeter = jmax (engine.micLevel.exchange (0.0f), micMeter * 0.8f);
+    repaint (micMeterArea.expanded (2));
     repaint (inMeterArea.expanded (2));
     repaint (outMeterArea.expanded (2));
 
@@ -860,7 +878,10 @@ void MainComponent::refreshAll()
     if (! master.isMouseButtonDown())
         master.setValue (jmax (-60.0f, engine.masterDb.load()), dontSendNotification);
 
-    stereoBtn.setToggleState (engine.stereoInput.load(), dontSendNotification);
+    micBtn.setToggleState (engine.micToOutput.load(), dontSendNotification);
+
+    if (! micGain.isMouseButtonDown())
+        micGain.setValue (jmax (-60.0f, engine.micGainDb.load()), dontSendNotification);
     delBtn.setEnabled (engine.presets.size() > 1);
 }
 

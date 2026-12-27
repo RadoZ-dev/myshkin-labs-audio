@@ -16,6 +16,7 @@ add_subdirectory(brothers)
 add_subdirectory(netochka)
 add_subdirectory(raskol)
 add_subdirectory(prince)
+add_subdirectory(inquisitor)
 
 if(MYSHKIN_BUILD_TESTS)
     enable_testing()

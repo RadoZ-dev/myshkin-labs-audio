@@ -26,7 +26,7 @@ Results: `build\guitarack\GuitaRack_artefacts\Release\Standalone\GuitaRack.exe` 
 
 ## In Ableton (plugin)
 
-1. **Audio track** with GuitaRack on it. Input: your interface, channels **1/2** if you want
+1. **Audio track** with GuitaRack on it. Input: your interface, channels **1/2** for
    guitar (1) + mic (2), or just **1** for guitar only. Monitor: **In**.
 2. **MP-100**: make a MIDI track with input = MP-100, set **MIDI To** = the GuitaRack track,
    then pick GuitaRack in the second box. Set the MP-100's switches to send **CC**, not PC:
@@ -73,6 +73,21 @@ be automated or put on a macro / quick control.
 - MIDI inputs (MP-100) open automatically.
 - Tempo: BPM box or **Tap**. (Ableton Link was removed in 0.4: to follow a DAW, use the plugin inside it.)
 - First launch imports the session from the old GuitarRack app.
+
+## Guitar and microphone (0.5)
+
+- **Input 1 is the guitar.** It goes through the chains, in the centre.
+- **Input 2 is the microphone.** It has its own volume and never goes through the guitar effects.
+
+**Mic out** lets you hear the microphone directly, after all the effects. When it's off, only plugins that listen to the mic get it, through their sidechain input:
+
+- **The Grand Inquisitor** takes the voice from it, while the guitar comes through the chain.
+- **StarLooper:** set a loop's input to *Sidechain* and that loop records only the mic.
+- Other plugins with a sidechain input (compressors, gates): slot `...` > *Hears the mic*. Off by default, so they don't start reacting to your voice.
+
+In a DAW, set the track's input to the pair **1/2**. With only input 1 selected, many DAWs send the guitar to both sides, and GuitaRack will take it for the mic: leave **Mic out** off then.
+
+MIDI map: *Mic in the output on/off*, *Mic volume (pedal)*.
 
 ## Step sequencers (0.4)
 

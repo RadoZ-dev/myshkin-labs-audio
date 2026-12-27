@@ -32,6 +32,7 @@ struct MidiBus
     MidiBuffer notes;           // made by plugins (guitar-to-MIDI): goes to the synths after them
     MidiBuffer scratch;
     const HeldNotes* upstream = nullptr;    // notes already sounding when a synth is switched on
+    const float* mic = nullptr; // input 2, for plugins with a sidechain input
     uint32 panic = 0;           // changes => synths let go of everything
 };
 
@@ -42,7 +43,9 @@ struct Slot
     int uid = 0;                                // stays with the plugin when it is moved or saved
     std::atomic<bool> bypassed { false };
 
-    int numIn = 2, numOut = 2;
+    int numIn = 2, numOut = 2;                  // all channels
+    int mainIn = 2;                             // without the sidechain
+    bool hearsMic = false;                      // input 2 goes to its sidechain input
     AudioBuffer<float> scratch;
     bool wasActive = false;                     // audio thread only
 
@@ -56,6 +59,7 @@ struct Slot
 
     std::unique_ptr<DocumentWindow> window;     // declared after plugin => destroyed first
 
+    bool hasSidechain() const;
     void configureLayout();
     void prepare (double sampleRate, int blockSize);
     void process (AudioBuffer<float>& stereo, int numSamples, MidiBus&);
@@ -92,10 +96,11 @@ struct MidiMapping
         tapTempo,
         slotLevel,      // synth volume
         seqOnOff,       // index = sequencer of the current preset
-        seqRestart      // Keep new targets at the end: saved sessions store the number
+        seqRestart,
+        micOnOff, micVolume     // Keep new targets at the end: saved sessions store the number
     };
 
-    bool isSwitch() const   { return target <= slotBypass || target == tapTempo || target >= seqOnOff; }
+    bool isSwitch() const   { return target <= slotBypass || target == tapTempo || (target >= seqOnOff && target <= micOnOff); }
 
     int  cc = -1;
     int  target = slotBypass;
@@ -188,7 +193,9 @@ public:
 
     std::atomic<int>   currentPreset { 0 }, pendingPreset { 0 };
     std::atomic<float> inputGainDb { 0.0f }, masterDb { 0.0f };
-    std::atomic<bool>  stereoInput { false };
+    // input 2 is a line of its own: it never goes through the guitar chains
+    std::atomic<float> micGainDb { 0.0f }, micLevel { 0.0f };
+    std::atomic<bool>  micToOutput { false };       // off: only the plugins with a sidechain hear it
     std::atomic<float> inLevel { 0.0f }, outLevel { 0.0f };
     std::atomic<uint32> changeCounter { 0 };
     std::atomic<int>    pendingSteps { 0 };             // next/previous presses waiting for the audio thread
@@ -228,6 +235,7 @@ public:
     void   removeSlot (int section, int index);
     void   moveSlot (int section, int index, int delta);
     void   openEditor (Slot&);
+    void   setHearsMic (Slot&, bool);
 
     void selectPreset (int index);
     void programChangeFromHost (int program);           // how a VST3 host delivers a Program Change
@@ -289,7 +297,8 @@ private:
     std::atomic<bool> prepared { false };
 
     // audio-thread state
-    AudioBuffer<float> mainBuf, sideBuf;
+    AudioBuffer<float> mainBuf, sideBuf, micBuf;
+    float lastMicGain = 1.0f, lastMicOut = 0.0f;
     MidiBuffer forwardMidi;                     // MIDI GuitaRack doesn't use goes on to the hosted plugins
     MidiBus bus;
     MidiBuffer notesFromInput, notesBefore, notesB;             // parallel chains: both start from the same notes

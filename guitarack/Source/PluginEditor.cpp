@@ -9,7 +9,7 @@ GuitaRackEditor::GuitaRackEditor (GuitaRackProcessor& p)
     setLookAndFeel (&p.lookAndFeel.get());      // children (and our dialogs) inherit it
     addAndMakeVisible (main);
     setResizable (true, true);
-    setResizeLimits (980, 600, 3200, 2000);
+    setResizeLimits (1140, 600, 3200, 2000);
     setSize (1240, 760);
     startTimer (300);
 }

@@ -163,9 +163,15 @@ static AudioProcessorValueTreeState::ParameterLayout finish (Layout&& l)
     return std::move (l.layout);
 }
 
+AudioProcessor::BusesProperties PluginBase::buses (bool sidechain)
+{
+    auto b = BusesProperties().withInput ("Input", AudioChannelSet::stereo(), true)
+                                              .withOutput ("Output", AudioChannelSet::stereo(), true);
+    return sidechain ? b.withInput ("Sidechain", AudioChannelSet::stereo(), false) : b;
+}
+
 PluginBase::PluginBase (Spec s, Layout&& l)
-    : AudioProcessor (BusesProperties().withInput ("Input", AudioChannelSet::stereo(), true)
-                                       .withOutput ("Output", AudioChannelSet::stereo(), true)),
+    : AudioProcessor (buses (s.sidechain)),
       spec (std::move (s)),
       params (*this, nullptr, "MyshkinPlugin", finish (std::move (l))),
       presets (params, spec)
@@ -196,6 +202,11 @@ PluginBase::~PluginBase()   { stopTimer(); }
 bool PluginBase::isBusesLayoutSupported (const BusesLayout& l) const
 {
     const auto in = l.getMainInputChannelSet(), out = l.getMainOutputChannelSet();
+
+    if (l.inputBuses.size() > 1)
+        if (const auto sc = l.inputBuses.getReference (1); ! sc.isDisabled() && sc != AudioChannelSet::mono() && sc != AudioChannelSet::stereo())
+            return false;
+
     return (in == AudioChannelSet::mono() || in == AudioChannelSet::stereo())
         && (out == AudioChannelSet::mono() || out == AudioChannelSet::stereo());
 }
@@ -390,7 +401,14 @@ void PluginBase::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     if (numIn > 0)
         inputLevel = jmax (inputLevel.load(), buffer.getMagnitude (0, 0, buffer.getNumSamples()));
 
+    std::optional<AudioBuffer<float>> second;
+
+    if (getBusCount (true) > 1 && getBus (true, 1)->isEnabled() && getBus (true, 1)->getNumberOfChannels() > 0)
+        second.emplace (getBusBuffer (buffer, true, 1));
+
+    side = second.has_value() ? &*second : nullptr;
     render (main, numIn);
+    side = nullptr;
 
     for (int ch = getMainBusNumOutputChannels(); ch < buffer.getNumChannels(); ++ch)
         buffer.clear (ch, 0, buffer.getNumSamples());
@@ -792,7 +810,7 @@ void EditorBase::paint (Graphics& g)
 
     auto h = headerArea;
     g.drawImage (catImage(), h.removeFromLeft (64).reduced (6).toFloat(), RectanglePlacement::centred);
-    drawGlowText (g, productName, h.removeFromTop (40).toFloat().withWidth (320.0f), display (34.0f), colours::text, Justification::bottomLeft);
+    drawGlowText (g, productName, h.removeFromTop (40).toFloat(), display (34.0f), colours::text, Justification::bottomLeft);
     auto sub = h.withWidth (340);
     g.setColour (colours::neon.withAlpha (0.85f));
     g.setFont (display (15.0f));
@@ -829,9 +847,10 @@ void EditorBase::resized()
 {
     auto r = getLocalBounds().reduced (12, 8);
     auto top = r.removeFromTop (48);
-    headerArea = top.withWidth (330);
-    top.removeFromLeft (330);
-    statusLabel.setBounds (top.removeFromRight (230));
+    const int nameWidth = jmax (330, 64 + 26 + (int) std::ceil (GlyphArrangement::getStringWidth (display (34.0f), productName)));
+    headerArea = top.withWidth (nameWidth);
+    top.removeFromLeft (nameWidth);
+    statusLabel.setBounds (top.removeFromRight (jmin (230, top.getWidth() - 440)));
 
     auto row = top.reduced (0, 9);
     prevPreset.setBounds (row.removeFromLeft (30));
