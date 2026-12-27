@@ -1,6 +1,6 @@
 #include "Plugin.h"
 
-namespace ug
+namespace aglaya
 {
 using namespace brand;
 
@@ -36,8 +36,8 @@ static mysh::Layout parameters()
 static mysh::Spec describe()
 {
     mysh::Spec s;
-    s.folder = "Underground";
-    s.extension = "ugpreset";
+    s.folder = "Aglaya";
+    s.extension = "agpreset";
     s.switches = { { "Effect on/off", id::on, true }, { "HOLD", id::hold, true }, { "TAP TEMPO", id::tap, false } };
     s.knobs = { id::activity, id::size, id::repeats, id::shape, id::pitch, id::reverse, id::drift, id::spread, id::tone, id::dry, id::wet, id::bpm };
     s.notInPresets = { id::tempoSrc, id::bpm };
@@ -57,9 +57,9 @@ static mysh::Spec describe()
     return s;
 }
 
-Underground::Underground() : PluginBase (describe(), parameters()) {}
+Aglaya::Aglaya() : PluginBase (describe(), parameters()) {}
 
-void Underground::tapped (int index)
+void Aglaya::tapped (int index)
 {
     if (index != swTap)
         return;
@@ -79,7 +79,7 @@ void Underground::tapped (int index)
     tappedBpm = (float) jlimit (40.0, 240.0, 60.0 * tapCount / tapSum);
 }
 
-void Underground::onTimer()
+void Aglaya::onTimer()
 {
     if (const float b = tappedBpm.exchange (0.0f); b > 0.0f)
     {
@@ -88,7 +88,7 @@ void Underground::onTimer()
     }
 }
 
-void Underground::render (AudioBuffer<float>& io, int numIn)
+void Aglaya::render (AudioBuffer<float>& io, int numIn)
 {
     Settings s;
     s.mode = roundToInt (value (id::mode));             s.variation = roundToInt (value (id::variation));
@@ -128,7 +128,7 @@ void Underground::render (AudioBuffer<float>& io, int numIn)
 class CellarView final : public Component
 {
 public:
-    explicit CellarView (Underground& p) : proc (p)
+    explicit CellarView (Aglaya& p) : proc (p)
     {
         setInterceptsMouseClicks (false, false);
     }
@@ -247,7 +247,7 @@ public:
 private:
     static constexpr float seconds = 8.0f;
     struct Spark { GrainView g; float life = 0.0f; };
-    Underground& proc;
+    Aglaya& proc;
     Engine::Snapshot snap;
     std::array<Spark, 400> sparks {};
     std::array<float, 240> history {};          // 8 s at 30 fps
@@ -256,15 +256,15 @@ private:
 };
 
 //==============================================================================
-class UndergroundEditor final : public mysh::EditorBase
+class AglayaEditor final : public mysh::EditorBase
 {
 public:
-    explicit UndergroundEditor (Underground& p) : EditorBase (p), view (p)
+    explicit AglayaEditor (Aglaya& p) : EditorBase (p), view (p)
     {
         addAndMakeVisible (view);
-        on   = &addSwitch (Underground::swOn, "EFFECT", "On / off. What's already playing rings out", colours::neon);
-        hold = &addSwitch (Underground::swHold, "HOLD", "Stop recording and keep digging in what's there, for as long as you like; play over it", colours::amber);
-        tap  = &addSwitch (Underground::swTap, "TAP", "Tap the tempo (switches Tempo to your own)", colours::neon);
+        on   = &addSwitch (Aglaya::swOn, "EFFECT", "On / off. What's already playing rings out", colours::neon);
+        hold = &addSwitch (Aglaya::swHold, "HOLD", "Stop recording and keep digging in what's there, for as long as you like; play over it", colours::amber);
+        tap  = &addSwitch (Aglaya::swTap, "TAP", "Tap the tempo (switches Tempo to your own)", colours::neon);
         step = &addCombo (id::step, "Step", "The rhythmic unit everything is built from");
         src  = &addCombo (id::tempoSrc, "Tempo", "From host: Ableton's or GuitaRack's tempo.  Own / tap: the OWN TEMPO knob and the TAP switch");
 
@@ -333,8 +333,8 @@ private:
     std::vector<Component*> knobs;
 };
 
-AudioProcessorEditor* Underground::createEditor()   { return new UndergroundEditor (*this); }
+AudioProcessorEditor* Aglaya::createEditor()   { return new AglayaEditor (*this); }
 
-} // namespace ug
+} // namespace aglaya
 
-juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()    { return new ug::Underground(); }
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()    { return new aglaya::Aglaya(); }

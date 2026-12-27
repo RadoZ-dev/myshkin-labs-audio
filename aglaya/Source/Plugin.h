@@ -2,7 +2,7 @@
 #include "MyshkinPlugin.h"
 #include "GrainEngine.h"
 
-namespace ug
+namespace aglaya
 {
 
 namespace id
@@ -16,10 +16,10 @@ namespace id
     inline const char* tap = "tap";
 }
 
-class Underground final : public mysh::PluginBase
+class Aglaya final : public mysh::PluginBase
 {
 public:
-    Underground();
+    Aglaya();
     enum { swOn = 0, swHold, swTap };
 
     void prepareEngine (double sr, int block) override      { engine.prepare (sr, block); }
@@ -40,4 +40,4 @@ private:
     std::atomic<float> tappedBpm { 0.0f };
 };
 
-} // namespace ug
+} // namespace aglaya

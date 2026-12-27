@@ -1,17 +1,17 @@
 cmake_minimum_required(VERSION 3.22)
-project(Underground VERSION 0.1.1 LANGUAGES C CXX)
+project(Aglaya VERSION 0.1.1 LANGUAGES C CXX)
 
 # Shared JUCE + Myshkin Labs branding setup (also works when this folder is built on its own)
 include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/MyshkinDependencies.cmake)
 
-juce_add_plugin(Underground
+juce_add_plugin(Aglaya
     VERSION 0.1.1
-    PRODUCT_NAME "Underground"
+    PRODUCT_NAME "Aglaya"
     COMPANY_NAME "Myshkin Labs"
     COMPANY_WEBSITE "https://www.myshkinlabs.dev"
-    BUNDLE_ID dev.myshkinlabs.underground
+    BUNDLE_ID dev.myshkinlabs.aglaya
     PLUGIN_MANUFACTURER_CODE Mysh
-    PLUGIN_CODE Undr
+    PLUGIN_CODE Agly
     DESCRIPTION "Micro-loop and grain engine: replays the notes you just played, in time"
     FORMATS VST3 Standalone
     IS_SYNTH FALSE
@@ -23,13 +23,13 @@ juce_add_plugin(Underground
     ICON_BIG Resources/icon.png
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
-target_sources(Underground PRIVATE
+target_sources(Aglaya PRIVATE
     Source/GrainEngine.cpp
     Source/Plugin.cpp
     ../shared/plugin/MyshkinPlugin.cpp
     ../shared/plugin/StandaloneApp.cpp)
 
-target_compile_definitions(Underground PUBLIC
+target_compile_definitions(Aglaya PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
@@ -37,10 +37,10 @@ target_compile_definitions(Underground PUBLIC
     JUCE_DISPLAY_SPLASH_SCREEN=0)
 
 if(WIN32)
-    target_compile_definitions(Underground PUBLIC JUCE_ASIO=1 JUCE_WASAPI=1)
+    target_compile_definitions(Aglaya PUBLIC JUCE_ASIO=1 JUCE_WASAPI=1)
 endif()
 
-target_link_libraries(Underground
+target_link_libraries(Aglaya
     PRIVATE
         MyshkinBrand
         juce::juce_audio_utils
@@ -50,4 +50,4 @@ target_link_libraries(Underground
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
 
-target_include_directories(Underground PRIVATE Source ../shared/plugin ../shared/tracking)     # Source/ProductName.h for the branding
+target_include_directories(Aglaya PRIVATE Source ../shared/plugin ../shared/tracking)     # Source/ProductName.h for the branding

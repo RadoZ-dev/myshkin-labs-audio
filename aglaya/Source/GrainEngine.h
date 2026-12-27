@@ -4,13 +4,13 @@
 #include <atomic>
 #include <vector>
 
-// Underground: a micro-loop and grain engine that keeps the last ~20 seconds of your playing and
+// Aglaya: a micro-loop and grain engine that keeps the last ~20 seconds of your playing and
 // digs pieces of it up again, in time.
 //
 // Everything you hear is made of "grains": short pieces of the buffer, each with its own place,
 // length, speed and position in the stereo field. A mode is only a way of deciding which grain comes next.
 // Pick attacks mark where notes begin, so grains start on notes and not in the middle of them.
-namespace ug
+namespace aglaya
 {
 using namespace juce;
 
@@ -126,4 +126,4 @@ private:
     float wetPeak = 0, inPeak = 0;
 };
 
-} // namespace ug
+} // namespace aglaya

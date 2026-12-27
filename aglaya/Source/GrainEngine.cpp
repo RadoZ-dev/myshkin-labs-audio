@@ -1,6 +1,6 @@
 #include "GrainEngine.h"
 
-namespace ug
+namespace aglaya
 {
 
 static float semis (float st)      { return std::exp2 (st / 12.0f); }
@@ -524,4 +524,4 @@ void Engine::process (AudioBuffer<float>& io, int numIn, const Settings& s, doub
     }
 }
 
-} // namespace ug
+} // namespace aglaya

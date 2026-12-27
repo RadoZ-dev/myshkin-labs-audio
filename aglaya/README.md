@@ -1,6 +1,6 @@
-# Underground 0.1 — Myshkin Labs
+# Aglaya 0.1 — Myshkin Labs
 
-A micro-loop and grain engine, in the territory of the Hologram Microcosm and Chase Bliss Mood. It remembers roughly the last 20 seconds and digs up pieces of it, in time. Named after Dostoevsky's *Notes from Underground*.
+A micro-loop and grain engine, in the territory of the Hologram Microcosm and Chase Bliss Mood. It remembers roughly the last 20 seconds and digs up pieces of it, in time. Named after Aglaya Epanchina from Dostoevsky's *The Idiot*, who never lets Prince Myshkin know what she'll do next. (Called Underground in the first builds.)
 
 ## Modes
 
@@ -30,7 +30,7 @@ It starts pieces where you picked a note, so play with clear attacks for tight r
 
 ## In GuitaRack
 
-Put it in **Output**, after the amp, so changing presets doesn't cut it off. Put a reverb after it: Underground has none of its own.
+Put it in **Output**, after the amp, so changing presets doesn't cut it off. Put a reverb after it: Aglaya has none of its own.
 
 **Footswitches and pedals:** right-click EFFECT, HOLD, TAP, `<` or `>` › *Learn*; right-click a knob for an expression pedal. Eleven starter presets.
 

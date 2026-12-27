@@ -1,4 +1,4 @@
-# Myshkin Labs Audio
+# Plugins from the Underground
 
 Guitar plugins and live tools by **Myshkin Labs** ([myshkinlabs.dev](https://www.myshkinlabs.dev)) — built with [JUCE](https://juce.com), all in the same hand-drawn neon look.
 
@@ -9,7 +9,7 @@ Guitar plugins and live tools by **Myshkin Labs** ([myshkinlabs.dev](https://www
 | [**White Nights**](white-nights/) | Superego-style spectral freeze: latch / momentary / auto, true partial gliss, layers, pitch, octaves, MIDI + expression-pedal learn. | VST3 + standalone |
 | [**The Double**](the-double/) | Single-note guitar to MIDI: play any synth from your guitar, with bends and hammer-ons. Works inside GuitaRack. | VST3 + standalone |
 | [**Demons**](demons/) | Ring modulator and frequency shifter whose tone can follow your notes or be tuned to one. | VST3 + standalone |
-| [**Underground**](underground/) | Micro-loop and grain engine: nine ways of replaying what you just played, in time. | VST3 + standalone |
+| [**Aglaya**](aglaya/) | Micro-loop and grain engine: nine ways of replaying what you just played, in time. | VST3 + standalone |
 | [**The Gambler**](the-gambler/) | MuRF-style bank of eight resonant filters opened by patterns, in time. | VST3 + standalone |
 | [**Brothers**](brothers/) | Two-machine tape loop (Frippertronics): regeneration, wear, hold, half speed. | VST3 + standalone |
 | [**Netochka**](netochka/) | Sympathetic strings, tubes and bars that answer your guitar. | VST3 + standalone |
@@ -64,7 +64,7 @@ starlooper/       StarLooper source, icon, README
 white-nights/     White Nights source, icon, README
 the-double/       The Double source, icon, README
 demons/           Demons source, icon, README
-underground/      Underground source, icon, README
+aglaya/           Aglaya source, icon, README
 the-gambler/      The Gambler source, icon, README
 brothers/         Brothers source, icon, README
 netochka/         Netochka source, icon, README
