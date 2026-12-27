@@ -70,7 +70,8 @@ private:
     std::array<std::atomic<int>, 2> wanted;                         // -1 = nothing, 0 / 1 = new state
     std::atomic<int> presetSteps { 0 };
     std::atomic<float> *nextPreset = nullptr, *prevPreset = nullptr;
-    bool lastNextParam = false, lastPrevParam = false, stepsArmed = false;
+    bool lastNextParam = false, lastPrevParam = false;
+    std::atomic<bool> stepsArmed { false };
     std::atomic<bool> resetRequested { false };
 
     std::array<std::atomic<int>, numActions> switchMap;

@@ -158,7 +158,7 @@ private:
     std::atomic<float>* fsMode = nullptr;
     std::array<std::atomic<float>*, 2> stepValues {};               // next / previous preset as parameters
     std::array<bool, 2> lastStep {};
-    bool stepsArmed = false;
+    std::atomic<bool> stepsArmed { false };         // false: look at the switches first, act on changes only
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginBase)
 };

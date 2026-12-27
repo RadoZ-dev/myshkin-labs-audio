@@ -317,6 +317,7 @@ void TheDoubleProcessor::setStateInformation (const void* data, int size)
                 knobMap[(size_t) k] = k < kn.size() ? kn[k].getIntValue() : -1;
 
             params.replaceState (tree);
+            stepsArmed = false;
             programs.restored (presets.names(), presets.current());
             ++presetChanged;
         }

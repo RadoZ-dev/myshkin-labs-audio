@@ -64,7 +64,8 @@ private:
     float lastFreeze = 0.0f, lastRelease = 0.0f;
     std::atomic<int> presetSteps { 0 };
     std::atomic<float> *nextPreset = nullptr, *prevPreset = nullptr;
-    bool lastNextParam = false, lastPrevParam = false, stepsArmed = false;
+    bool lastNextParam = false, lastPrevParam = false;
+    std::atomic<bool> stepsArmed { false };
 
     std::array<std::atomic<int>, numActions> switchMap;
     std::array<std::atomic<int>, knobIds.size()> knobMap;           // CC key per knob

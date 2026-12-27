@@ -198,6 +198,12 @@ void WhiteNightsProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&
     // footswitch parameters (Ableton MIDI Map / GuitaRack MIDI learn)
     const float fv = freezeP->load(), rv = releaseP->load();
 
+    if (! stepsArmed)           // just loaded: switches saved as "on" aren't presses
+    {
+        lastFreeze = fv;
+        lastRelease = rv;
+    }
+
     if ((fv > 0.5f) != (lastFreeze > 0.5f))
         fireSwitch (actFreeze, fv > 0.5f, everyChange || fv > 0.5f, momentary);
 
@@ -300,6 +306,7 @@ void WhiteNightsProcessor::setStateInformation (const void* data, int size)
                 knobMap[(size_t) k] = k < kn.size() ? kn[k].getIntValue() : -1;
 
             params.replaceState (tree);
+            stepsArmed = false;
             programs.restored (presets.names(), presets.current());
             ++presetChanged;
         }

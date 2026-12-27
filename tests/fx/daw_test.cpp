@@ -65,7 +65,7 @@ int main (int argc, char** argv)
         CHECK (step != nullptr); if (step != nullptr) { step->setValueNotifyingHost (1.0f); d.idle(); d.idle(); CHECK (d.preset() == seen[1]); }
 
         // a saved project keeps settings changed after the preset was loaded
-        auto saved = d.state(); XmlElement* e = nullptr; for (auto* c : saved->getChildIterator()) if (c->getStringAttribute ("id") == "dry" || c->getStringAttribute ("id") == "mix") e = c;
+        auto saved = d.state(); XmlElement* e = nullptr; for (auto* c : saved->getChildIterator()) if ((c->getStringAttribute ("id") == "dry" && name != "StarLooper") || (name == "StarLooper" && c->getStringAttribute ("id") == "loopsLevel") || c->getStringAttribute ("id") == "mix") e = c;
         if (e != nullptr) { e->setAttribute ("value", 0.123); Daw q (path); q.load (*saved); q.idle (150); auto z = q.state(); double v = 0; for (auto* c : z->getChildIterator()) if (c->getStringAttribute ("id") == e->getStringAttribute ("id")) v = c->getDoubleAttribute ("value"); CHECK (std::abs (v - 0.123) < 0.006 && q.preset() == seen[1]); }
 
         if (name == "Raskol")       // the pads: notes as VST3 events

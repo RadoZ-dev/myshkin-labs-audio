@@ -225,6 +225,13 @@ void StarLooperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& 
         return f;
     };
 
+    if (justLoaded.exchange (false))
+    {
+        for (auto& t : triggers) t.last = t.value->load();
+        lastNext = nextPreset->load();
+        lastPrev = prevPreset->load();
+    }
+
     for (auto& t : triggers)
     {
         const float v = t.value->load();
@@ -319,6 +326,7 @@ void StarLooperProcessor::setStateInformation (const void* data, int size)
             for (int a = 0; a < numActions; ++a)
                 midiMap[(size_t) a] = a < map.size() ? map[a].getIntValue() : -1;
             params.replaceState (tree);
+            justLoaded = true;
             programs.restored (presets.names(), presets.current());
             ++presetChanged;
         }

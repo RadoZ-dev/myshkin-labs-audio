@@ -364,7 +364,7 @@ void PluginBase::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
             const bool was = lastTap[i] > 0.5f, is = v > 0.5f;
             lastTap[i] = v;
 
-            if (was != is && (is || (int) std::lround (fsMode->load()) == everyMessage))
+            if (stepsArmed && was != is && (is || (int) std::lround (fsMode->load()) == everyMessage))
                 tapped ((int) i);
         }
 
@@ -450,6 +450,7 @@ void PluginBase::setStateInformation (const void* data, int size)
         for (int i = 0; i < (int) knobMap.size(); ++i)    *knobMap[(size_t) i]  = i < kn.size() ? kn[i].getIntValue() : -1;
 
         params.replaceState (tree);
+        stepsArmed = false;
         programs.restored (presets.names(), presets.current());
         ++presetChanged;
     }

@@ -67,6 +67,7 @@ private:
     std::vector<Trigger> triggers;
     std::atomic<float>* nextPreset; std::atomic<float>* prevPreset;
     float lastNext = 0.0f, lastPrev = 0.0f;
+    std::atomic<bool> justLoaded { false };        // a project was opened: switches saved as "on" aren't presses
     std::atomic<int> presetSteps { 0 };
     std::array<std::atomic<int>, numActions> midiMap;
     std::atomic<int> learnAction { -1 };
