@@ -21,7 +21,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory dist | Out-Null
-          foreach ($p in @(@("guitarack","GuitaRack"), @("starlooper","StarLooper"), @("white-nights","WhiteNights"), @("the-double","TheDouble"), @("demons","Demons"), @("aglaya","Aglaya"), @("the-gambler","TheGambler"), @("brothers","Brothers"), @("netochka","Netochka"), @("raskol","Raskol"))) {
+          foreach ($p in @(@("guitarack","GuitaRack"), @("starlooper","StarLooper"), @("white-nights","WhiteNights"), @("the-double","TheDouble"), @("demons","Demons"), @("aglaya","Aglaya"), @("the-gambler","TheGambler"), @("brothers","Brothers"), @("netochka","Netochka"), @("raskol","Raskol"), @("prince","Prince"))) {
             $art = "build/$($p[0])/$($p[1])_artefacts/Release"
             Copy-Item -Recurse "$art/VST3/$($p[1]).vst3" "dist/"
             Copy-Item "$art/Standalone/$($p[1]).exe" "dist/"

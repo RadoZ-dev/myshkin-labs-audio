@@ -14,6 +14,7 @@ Guitar plugins and live tools by **Myshkin Labs** ([myshkinlabs.dev](https://www
 | [**Brothers**](brothers/) | Two-machine tape loop (Frippertronics): regeneration, wear, hold, half speed. | VST3 + standalone |
 | [**Netochka**](netochka/) | Sympathetic strings, tubes and bars that answer your guitar. | VST3 + standalone |
 | [**Raskol**](raskol/) | Experimental looper: cuts a loop at the transients, plays the pieces from Launchpad pads with random glitches. | VST3 + standalone |
+| [**Prince**](prince/) | Attack and decay for every note you pick: swells, backwards tape, bowed and staccato sounds, with a fuzz. | VST3 + standalone |
 
 Each folder has its own README with the details.
 
@@ -69,6 +70,7 @@ the-gambler/      The Gambler source, icon, README
 brothers/         Brothers source, icon, README
 netochka/         Netochka source, icon, README
 raskol/           Raskol source, icon, README
+prince/           Prince source, icon, README
 tests/            test programs for all of them
 ```
 

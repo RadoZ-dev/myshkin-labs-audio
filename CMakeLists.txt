@@ -15,6 +15,7 @@ add_subdirectory(the-gambler)
 add_subdirectory(brothers)
 add_subdirectory(netochka)
 add_subdirectory(raskol)
+add_subdirectory(prince)
 
 if(MYSHKIN_BUILD_TESTS)
     enable_testing()
