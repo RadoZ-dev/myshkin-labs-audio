@@ -61,6 +61,10 @@ struct ChainView::Row final : public Component
     {
         PopupMenu m;
         m.addItem (1, "Open plugin window");
+        PopupMenu sizes;
+        for (int pc : { 100, 90, 80, 70, 60, 50 })
+            sizes.addItem (200000 + pc, String (pc) + "%", true, roundToInt (slot.windowScale * 100.0f) == pc);
+        m.addSubMenu ("Plugin window size (if the plugin allows it)", sizes);
         m.addSeparator();
         m.addItem (2, "MIDI learn: on/off footswitch");
 
@@ -245,6 +249,7 @@ void ChainView::handleMenu (int index, Slot* slot, int result)
     else if (result == 3)   engine.moveSlot (section, index, -1);
     else if (result == 4)   engine.moveSlot (section, index, 1);
     else if (result == 5)   engine.removeSlot (section, index);
+    else if (result >= 200000) engine.setWindowScale (*slot, (float) (result - 200000) / 100.0f);
     else if (result == 7)   engine.setHearsMic (*slot, ! slot->hearsMic);
     else if (result == 6)
     {

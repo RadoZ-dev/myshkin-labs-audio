@@ -72,6 +72,15 @@ struct KnobPlug final : public GainPlug     // a gain with a real parameter
     void processBlock (AudioBuffer<float>& b, MidiBuffer& m) override { g = k->get(); GainPlug::processBlock (b, m); }
 };
 
+struct WindowPlug final : public GainPlug   // like many synths: says its real size only when it's already on the screen
+{
+    static inline int w = 900, h = 600; static inline bool canResize = false, canScale = false;
+    struct Ed final : AudioProcessorEditor, Timer { Ed (AudioProcessor& p) : AudioProcessorEditor (p) { setSize (300, 200); setResizable (canResize, false); startTimer (30); } void timerCallback() override { stopTimer(); setSize (w, h); }
+        void setScaleFactor (float s) override { if (canScale) setSize ((int) (w * s), (int) (h * s)); } };
+    WindowPlug() : GainPlug (1.0f) {}
+    bool hasEditor() const override { return true; } AudioProcessorEditor* createEditor() override { return new Ed (*this); }
+};
+
 static int fails = 0;
 #define CHECK(c) do { if (! (c)) { ++fails; std::cout << "FAIL line " << __LINE__ << ": " #c "\n"; } } while (0)
 static bool near (float a, float b) { return std::abs (a - b) < 1e-3f; }
@@ -327,6 +336,21 @@ int main()
             rec->setValueNotifyingHost (1.0f); play (200, true, true); CHECK (peak < 1e-3f); rec->setValueNotifyingHost (0.0f); play (4, false, false); std::vector<float> x; for (int k = 0; k < 100; ++k) { play (1, false, false); for (int i = 0; i < 256; ++i) x.push_back (b.getSample (0, i)); }
             auto level = [&] (double f) { double c = 0, d = 0; for (size_t i = 0; i < 24000; ++i) { c += x[i] * std::cos (2 * M_PI * f * (double) i / 48000); d += x[i] * std::sin (2 * M_PI * f * (double) i / 48000); } return std::sqrt (c * c + d * d) / 12000; };
             CHECK (level (150) > 0.05 && level (110) < 0.02 * level (150)); std::cout << "StarLooper inside GuitaRack loops the mic alone: voice " << level (150) << ", guitar " << level (110) << "\n";
+        }
+    }
+    // ---- plugin windows ----
+    {
+        const auto screen = Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea; const auto wait = [] { MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        struct Case { int w, h; bool resize, scale; const char* what; };
+        for (auto c : { Case { 900, 600, false, false, "fits" }, Case { screen.getWidth() + 400, screen.getHeight() + 300, true, false, "too big, resizable" }, Case { screen.getWidth() + 400, screen.getHeight() + 300, false, true, "too big, scalable" }, Case { screen.getWidth() + 400, screen.getHeight() + 300, false, false, "too big, stubborn" } })
+        {
+            WindowPlug::w = c.w; WindowPlug::h = c.h; WindowPlug::canResize = c.resize; WindowPlug::canScale = c.scale;
+            Engine g; g.prepare (48000.0, 64); Slot s; s.plugin = std::make_unique<WindowPlug>(); g.openEditor (s); wait(); const auto b = s.window->getBounds();
+            std::cout << "window " << c.what << ": " << b.toString() << " on " << screen.toString() << "\n";
+            CHECK (b.getX() >= screen.getX() && b.getY() >= screen.getY());
+            if (String (c.what) != "too big, stubborn") CHECK (screen.contains (b) && std::abs (b.getCentreX() - screen.getCentreX()) <= 1 && std::abs (b.getCentreY() - screen.getCentreY()) <= 20);
+            if (String (c.what) == "fits") { s.window->setTopLeftPosition (40, 50); wait(); s.plugin->getActiveEditor()->setSize (700, 500); wait(); CHECK (s.window->getPosition() == Point<int> (40, 50)); s.window->setVisible (false); g.openEditor (s); wait(); CHECK (s.window->getPosition() == Point<int> (40, 50)); }
+            if (c.scale) { g.setWindowScale (s, 0.5f); wait(); CHECK (std::abs (s.window->getWidth() - c.w / 2) <= 2 && screen.contains (s.window->getBounds())); }
         }
     }
     // ---- step sequencers ----

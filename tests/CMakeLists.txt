@@ -7,7 +7,7 @@ set(TEST_DEFS JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_DISPLAY_SPLASH_SCREEN=0)
 juce_add_console_app(RackTest VERSION 1.0.0)
 target_sources(RackTest PRIVATE guitarack/rack_test.cpp ${ROOT}/guitarack/Source/Engine.cpp ${ROOT}/guitarack/Source/StepSequencer.cpp ${ROOT}/guitarack/Source/SequencerPanel.cpp ${ROOT}/guitarack/Source/MainComponent.cpp)
 target_include_directories(RackTest PRIVATE ${ROOT}/guitarack/Source)
-target_compile_definitions(RackTest PRIVATE ${TEST_DEFS} JUCE_PLUGINHOST_VST3=1
+target_compile_definitions(RackTest PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1 ${TEST_DEFS} JUCE_PLUGINHOST_VST3=1
     STARLOOPER_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:StarLooper_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>"
     INQUISITOR_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:GrandInquisitor_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>"
     THEDOUBLE_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:TheDouble_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")

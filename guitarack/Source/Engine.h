@@ -57,6 +57,7 @@ struct Slot
     MidiBuffer known, added;                    // working space
     uint32 seenPanic = 0;
 
+    float windowScale = 1.0f;                   // for plugins that are too big for the screen
     std::unique_ptr<DocumentWindow> window;     // declared after plugin => destroyed first
 
     bool hasSidechain() const;
@@ -235,6 +236,7 @@ public:
     void   removeSlot (int section, int index);
     void   moveSlot (int section, int index, int delta);
     void   openEditor (Slot&);
+    void   setWindowScale (Slot&, float);
     void   setHearsMic (Slot&, bool);
 
     void selectPreset (int index);

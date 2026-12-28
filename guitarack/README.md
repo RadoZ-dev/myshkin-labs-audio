@@ -140,3 +140,7 @@ Synths are played by:
 - A **MIDI keyboard** connected to GuitaRack.
 
 Preset switches, slot on/off and removing plugins always end their notes. A synth that's switched on in the middle of a note made in the Input section joins in.
+
+## Plugin windows
+
+Plugin windows open in the middle of the screen you clicked on, and stay where you drag them until GuitaRack is closed. A plugin that is bigger than the screen is made smaller if it allows that; otherwise its top left corner stays visible. You can also choose a size yourself: slot menu > **Plugin window size**. That choice is saved with the rig. Plugins that can't be scaled ignore it: look for a size or zoom setting in the plugin itself.

@@ -7,30 +7,132 @@ static std::atomic<int> lastSlotUid { 0 };
 
 //==============================================================================
 // Plugin editor window. Closing just hides it, so the editor keeps its state.
-struct PluginWindow final : public DocumentWindow
+//
+// Many plugins only say how big they really are after their window is on the screen. So the window is
+// placed again whenever its size changes, in the middle of the screen GuitaRack is on, until you move
+// it yourself. Plugins bigger than the screen are made smaller if they allow it; if not, at least the
+// top left corner, where most of them keep their menus, stays visible.
+struct PluginWindow final : public DocumentWindow,
+                            private AsyncUpdater
 {
     PluginWindow (Slot& s, bool alwaysOnTop)
         : DocumentWindow (s.plugin->getName(),
                           LookAndFeel::getDefaultLookAndFeel().findColour (ResizableWindow::backgroundColourId),
-                          DocumentWindow::closeButton | DocumentWindow::minimiseButton)
+                          DocumentWindow::closeButton | DocumentWindow::minimiseButton),
+          slot (s)
     {
         AudioProcessorEditor* ed = s.plugin->hasEditor() ? s.plugin->createEditorIfNeeded() : nullptr;
 
         if (ed == nullptr)
             ed = new GenericAudioProcessorEditor (*s.plugin);
 
+        editor = ed;
         setUsingNativeTitleBar (true);
         setContentOwned (ed, true);
 
         if (alwaysOnTop)
             setAlwaysOnTop (true);      // inside a DAW: don't vanish behind the host window
         setResizable (ed->isResizable(), false);
-        centreWithSize (getWidth(), getHeight());
-        setVisible (true);
+
+        if (slot.windowScale < 0.999f)
+            ed->setScaleFactor (slot.windowScale);
     }
 
-    ~PluginWindow() override   { clearContentComponent(); }
+    ~PluginWindow() override
+    {
+        cancelPendingUpdate();
+        editor = nullptr;
+        clearContentComponent();
+    }
+
+    void open()
+    {
+        near = Desktop::getMousePosition();     // you've just clicked in GuitaRack, so that's the right screen
+        if (! isVisible()) fitted = false;
+        place();
+        setVisible (true);
+        toFront (true);
+        place();                                // now the title bar's size is known too
+        triggerAsyncUpdate();
+    }
+
+    void setScale (float s)
+    {
+        slot.windowScale = s;
+        fitted = true;                          // your choice, even if it's too big
+        movedByUser = false;
+        if (editor != nullptr) editor->setScaleFactor (s);
+        triggerAsyncUpdate();
+    }
+
     void closeButtonPressed() override   { setVisible (false); }
+
+    void resized() override
+    {
+        DocumentWindow::resized();
+        if (! placing) triggerAsyncUpdate();
+    }
+
+    void moved() override
+    {
+        DocumentWindow::moved();
+        if (! placing && isVisible() && getPosition() != placedAt) movedByUser = true;
+    }
+
+private:
+    void handleAsyncUpdate() override    { place(); }
+
+    Rectangle<int> room() const
+    {
+        auto& displays = Desktop::getInstance().getDisplays();
+        const auto* d = displays.getDisplayForPoint (movedByUser ? getBounds().getCentre() : near);
+        if (d == nullptr) d = displays.getPrimaryDisplay();
+        if (d == nullptr) return {};
+
+        auto area = d->userArea;
+
+        if (auto* peer = getPeer())             // the title bar is outside our bounds
+            if (const auto frame = peer->getFrameSizeIfPresent())
+                area = frame->subtractedFrom (area);
+
+        return area;
+    }
+
+    void place()
+    {
+        const auto area = room();
+
+        if (area.isEmpty() || editor == nullptr)
+            return;
+
+        const ScopedValueSetter<bool> svs (placing, true);
+
+        if (! fitted && isVisible() && (editor->getWidth() > area.getWidth() || editor->getHeight() > area.getHeight()))
+        {
+            fitted = true;                      // once: after that the size is yours, or the plugin's
+            const double s = jmin (1.0, area.getWidth() / (double) editor->getWidth(), area.getHeight() / (double) editor->getHeight());
+
+            if (editor->isResizable())
+                editor->setSize ((int) (editor->getWidth() * s), (int) (editor->getHeight() * s));
+            else
+                editor->setScaleFactor (slot.windowScale * (float) (std::floor (s * 20.0) / 20.0));     // ignored by plugins that can't
+        }
+
+        auto b = getBounds();
+
+        if (! movedByUser)
+            b.setCentre (area.getCentre());
+
+        b.setX (jmax (area.getX(), jmin (b.getX(), movedByUser ? area.getRight() - 80 : area.getRight() - b.getWidth())));
+        b.setY (jmax (area.getY(), jmin (b.getY(), movedByUser ? area.getBottom() - 40 : area.getBottom() - b.getHeight())));
+        setTopLeftPosition (b.getPosition());
+        placedAt = b.getPosition();
+    }
+
+    Slot& slot;
+    Component::SafePointer<AudioProcessorEditor> editor;
+    Point<int> near, placedAt;
+    bool placing = false, movedByUser = false, fitted = false;
 };
 
 //==============================================================================
@@ -457,6 +559,10 @@ std::unique_ptr<XmlElement> Engine::chainToXml (const Chain& c, const String& ta
         e->setAttribute ("bypassed", s->bypassed.load());
         e->setAttribute ("uid", s->uid);
 
+        if (s->windowScale < 0.999f)
+            e->setAttribute ("windowScale", (double) s->windowScale);
+
+
         if (s->hasSidechain())
             e->setAttribute ("mic", s->hearsMic);
 
@@ -513,6 +619,7 @@ void Engine::chainFromXml (Chain& c, const XmlElement* xml, StringArray& warning
         }
 
         slot->bypassed = e->getBoolAttribute ("bypassed", false);
+        slot->windowScale = (float) jlimit (0.4, 1.0, e->getDoubleAttribute ("windowScale", 1.0));
 
         if (const int saved = e->getIntAttribute ("uid", 0); saved > 0)
         {
@@ -769,8 +876,13 @@ void Engine::openEditor (Slot& slot)
     if (slot.window == nullptr)
         slot.window = std::make_unique<PluginWindow> (slot, runningAsPlugin);
 
-    slot.window->setVisible (true);
-    slot.window->toFront (true);
+    static_cast<PluginWindow*> (slot.window.get())->open();
+}
+
+void Engine::setWindowScale (Slot& slot, float scale)
+{
+    openEditor (slot);
+    static_cast<PluginWindow*> (slot.window.get())->setScale (scale);
 }
 
 //==============================================================================
