@@ -38,7 +38,7 @@ inline const std::array<const char*, 15> knobIds { id::speed, id::gliss, id::lay
                                                    id::pitch, id::octDown, id::octUp, id::tone, id::drift, id::width,
                                                    id::texture, id::dry, id::wet };
 
-inline bool isTrigger (const String& pid)    { return pid == id::freeze || pid == id::release || pid == id::presetNext || pid == id::presetPrev; }
+inline bool isTrigger (const String& pid)    { return pid == id::fsMode || pid == id::freeze || pid == id::release || pid == id::presetNext || pid == id::presetPrev; }
 
 inline AudioProcessorValueTreeState::ParameterLayout createLayout()
 {

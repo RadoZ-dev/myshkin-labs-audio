@@ -2,6 +2,7 @@
 #include "PresetManager.h"
 #include "Brand.h"
 #include "ProgramList.h"
+#include "SwitchLearn.h"
 #include "TempoLink.h"
 
 namespace looper
@@ -95,6 +96,7 @@ private:
     std::array<std::atomic<int>, numActions> midiMap;
     std::atomic<int> learnAction { -1 };
     std::array<bool, 128 * 16> ccHigh {};
+    mysh::SwitchLearn switchLearn;
     void handleMidi (const MidiBuffer&, bool everyChange);
     void fireAction (int a);
     void switchDown (int a)     { auto& h = holds[(size_t) a]; h.down = true; h.since = clock; h.done = false; }

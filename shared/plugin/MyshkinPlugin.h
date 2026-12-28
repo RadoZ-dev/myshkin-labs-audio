@@ -2,6 +2,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "Brand.h"
 #include "ProgramList.h"
+#include "SwitchLearn.h"
 
 // What Myshkin Labs effects have in common: parameters, presets, footswitch / pedal learn, saved
 // state, the header and the knobs. A product describes itself with a Spec, renders audio, and lays
@@ -158,6 +159,7 @@ private:
     std::vector<std::unique_ptr<std::atomic<float>>> knobPending;
     std::atomic<int> learnTarget { -1 }, presetSteps { 0 };
     std::array<bool, 128 * 16> ccHigh {};
+    SwitchLearn switchLearn;
     std::vector<std::atomic<float>*> switchValues;
     std::atomic<float>* fsMode = nullptr;
     std::array<std::atomic<float>*, 2> stepValues {};               // next / previous preset as parameters

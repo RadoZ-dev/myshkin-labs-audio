@@ -28,7 +28,7 @@ Copy a `.vst3` folder to `C:\Program Files\Common Files\VST3\` and rescan plugin
 
 Every plugin here can be controlled in four ways. The first one works everywhere:
 
-1. **CC or notes + Learn.** Right-click a switch or knob › *Learn*, then press the footswitch or move the pedal. (In GuitaRack: the *MIDI map* button, CC only.)
+1. **CC or notes + Learn.** Right-click a switch or knob › *Learn*, then press the footswitch once and let go, or move the pedal. A momentary switch (one CC when pressed, another when let go) is recognised while you do that, and *Footswitch mode* follows. If a press later does nothing or counts twice, change that mode. (In GuitaRack: the *MIDI map* button, CC only.)
 2. **Your DAW's own mapping or automation.** Every switch and knob is a plugin parameter, also *Next preset* and *Previous preset*.
 3. **Program Changes:** PC 0 loads the first preset, PC 1 the second, and so on (alphabetical order). In VST3 the DAW has to translate them into the plugin's **Program** parameter, and not every DAW does: Ableton Live reportedly doesn't, and in Reaper you link that parameter to MIDI program change yourself. If in doubt, use CC.
 4. **Inside GuitaRack:** CCs and notes GuitaRack doesn't use itself go on to the plugins.

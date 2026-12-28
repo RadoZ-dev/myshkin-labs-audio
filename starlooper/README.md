@@ -68,7 +68,7 @@ The `<` / `>` buttons step through presets. Presets are stored in `%APPDATA%\Mys
 
 - **Right-click any footswitch button** (REC/PLAY, STOP, UNDO, CLEAR, ALL START/STOP, `<`, `>`) › *Learn*, then press the switch. A green dot means the button is mapped. This works in the standalone app and in Ableton (in Ableton, the MIDI track must send to StarLooper).
 - In Ableton you can also use **MIDI Map** on the "(footswitch)" parameters.
-- **Footswitch mode:** *Every change* for latching MP-100 CC switches (each press flips 0/127), *Press only* for momentary switches.
+- **Footswitch mode:** *Every change* for latching MP-100 CC switches (each press flips 0/127), *Press only* for momentary switches. Learning a momentary switch sets this by itself. Presets leave it alone.
 - **Hold to clear:** hold a loop's **STOP** to clear that loop, hold **ALL START/STOP** to clear all loops (default 1.5 s, adjustable; can be turned off). Works with the mouse, and with footswitches that send both press and release: set the MP-100 switch to momentary CC (127 on press, 0 on release) and Footswitch mode to *Press only*. Notes work too. Latching (toggle) switches can't be held — they only send one message per press.
 - The MIDI map is saved with the Ableton set / standalone state.
 - **Inside GuitaRack** (0.6 or newer to follow the loop's tempo): GuitaRack passes on every MIDI message it doesn't use itself. Use **CCs** for StarLooper's switches: Program Changes that match a GuitaRack preset switch GuitaRack, and CCs mapped in GuitaRack stay with GuitaRack. Put StarLooper in GuitaRack's **output section**: plugins inside a preset are swapped out when you change preset.

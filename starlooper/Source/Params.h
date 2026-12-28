@@ -37,7 +37,8 @@ namespace id
 
 inline bool isTrigger (const String& pid)
 {
-    return pid == id::allStartStop || pid == id::presetNext || pid == id::presetPrev
+    return pid == id::fsMode         // it belongs to your pedalboard, not to the sound
+        || pid == id::allStartStop || pid == id::presetNext || pid == id::presetPrev
         || pid.endsWith ("_recplay") || pid.endsWith ("_stop") || pid.endsWith ("_clear") || pid.endsWith ("_undo");
 }
 

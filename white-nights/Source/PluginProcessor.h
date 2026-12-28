@@ -2,6 +2,7 @@
 #include "PresetManager.h"
 #include "Brand.h"
 #include "ProgramList.h"
+#include "SwitchLearn.h"
 
 namespace frz
 {
@@ -72,6 +73,7 @@ private:
     std::array<std::atomic<float>, knobIds.size()> knobPending;     // value from MIDI, applied on the message thread
     std::atomic<int> learnTarget { -1 };
     std::array<bool, 128 * 16> ccHigh {};
+    mysh::SwitchLearn switchLearn;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WhiteNightsProcessor)
 };

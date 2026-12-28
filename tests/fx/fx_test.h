@@ -70,11 +70,21 @@ template <class P> void commonChecks (int onSwitch, int stateSwitch, const char*
     p.setParameter (stateId, 0);
     p.learn (stateSwitch); r.cc (30, 127);
     CHECK (p.getMapping (stateSwitch) >= 0 && ! p.switchOn (stateSwitch), "footswitch learned");
-    r.cc (30, 0); CHECK (p.switchOn (stateSwitch), "acts at once");
+    r.rest (1.0); r.cc (30, 0); CHECK (p.switchOn (stateSwitch), "acts at once");
     p.timerCallback(); CHECK (p.value (stateId) > 0.5f, "...and the button follows");
     p.setParameter ("fsMode", 2); r.cc (30, 127); r.cc (30, 0); p.timerCallback(); CHECK (p.value (stateId) < 0.5f, "'only while held' lets go");
     p.setParameter ("fsMode", 1); r.cc (30, 127); r.cc (30, 0); p.timerCallback(); CHECK (p.value (stateId) > 0.5f, "'press flips': one press, one flip");
     p.setParameter (stateId, 0);
+
+    // a momentary switch on a plugin that expects latching ones: learning it notices the release
+    p.setParameter ("fsMode", 0); r.rest (0.003); p.learn (stateSwitch); r.cc (32, 127); r.rest (0.2); r.cc (32, 0);
+    CHECK (! p.switchOn (stateSwitch), "letting go after learning isn't a press");
+    r.cc (32, 127); r.cc (32, 0); CHECK (p.switchOn (stateSwitch), "one press, one flip, even before the screen follows");
+    p.timerCallback(); CHECK (p.value ("fsMode") == 1.0f && p.value (stateId) > 0.5f, "footswitch mode set to momentary by itself");
+    r.rest (0.5); r.cc (32, 127); r.rest (0.2); r.cc (32, 0); p.timerCallback(); CHECK (p.value (stateId) < 0.5f, "...and the next press flips it back");
+    p.setParameter ("fsMode", 2); p.learn (stateSwitch); r.cc (32, 127); r.cc (32, 0); p.timerCallback(); CHECK (p.value ("fsMode") == 2.0f, "a mode you chose yourself stays");
+    p.setParameter ("fsMode", 0); p.learn (stateSwitch); r.cc (30, 127); r.rest (1.0); r.cc (30, 0); p.timerCallback(); CHECK (p.value ("fsMode") == 0.0f && p.value (stateId) > 0.5f, "a latching switch is still one");
+    p.setParameter ("fsMode", 1); p.setParameter (stateId, 0);
 
     const int knob = p.knobTarget (knobId);
     p.learn (knob); r.cc (11, 64); r.cc (11, 127); p.timerCallback();

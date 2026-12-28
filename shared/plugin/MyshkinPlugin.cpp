@@ -295,7 +295,10 @@ void PluginBase::press (int t, bool on, bool isPress, bool canHold, int mode)
 
 void PluginBase::handleMidi (const MidiBuffer& midi)
 {
-    const int mode = (int) std::lround (fsMode->load());
+    int mode = (int) std::lround (fsMode->load());
+
+    if (mode == everyMessage && switchLearn.foundMomentary())
+        mode = pressFlips;
 
     for (const auto meta : midi)
     {
@@ -325,6 +328,12 @@ void PluginBase::handleMidi (const MidiBuffer& midi)
         if (key < 0)
             continue;
 
+        if (switchLearn.isRelease (m, key))
+        {
+            if (mode == everyMessage) mode = pressFlips;
+            continue;
+        }
+
         if (const int t = learnTarget.load(); t >= 0)
         {
             const bool knob = t >= knobBase;
@@ -332,8 +341,12 @@ void PluginBase::handleMidi (const MidiBuffer& midi)
             if (knob ? (key >> 16) == 1 : ! m.isNoteOff())
             {
                 if (! knob)
+                {
                     for (auto& s : switchMap)           // one switch, one job
                         if (s.load() == key) s = -1;
+
+                    switchLearn.learned (m, key, getSampleRate());
+                }
 
                 if (auto* s = slotFor (t))
                     *s = key;
@@ -393,6 +406,7 @@ void PluginBase::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
 
     stepsArmed = true;
     handleMidi (midi);
+    switchLearn.advance (buffer.getNumSamples());
     midi.clear();
 
     auto main = getBusBuffer (buffer, false, 0);
@@ -416,6 +430,8 @@ void PluginBase::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
 
 void PluginBase::timerCallback()
 {
+    switchLearn.apply (fsMode->load() < 0.5f, [this] { setParameter (fsModeId, (float) pressFlips); });
+
     for (size_t i = 0; i < spec.switches.size(); ++i)
         if (int now = wanted[i].load(); now >= 0)
         {
@@ -645,7 +661,7 @@ EditorBase::EditorBase (PluginBase& p)
     if (auto* c = dynamic_cast<AudioParameterChoice*> (p.params.getParameter (fsModeId)))
         fsMode.addItemList (c->choices, 1);
 
-    fsMode.setTooltip ("How your footswitch behaves");
+    fsMode.setTooltip ("How your footswitch behaves. Learning a switch sets this by itself when it's a momentary one; change it if a press does nothing, or counts twice");
     addAndMakeVisible (fsMode);
     fsAtt = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (p.params, fsModeId, fsMode);
 

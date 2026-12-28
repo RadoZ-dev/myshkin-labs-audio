@@ -51,7 +51,7 @@ Presets save the settings. They are stored in `%APPDATA%\Myshkin Labs\White Nigh
 - **Right-click** the FREEZE pad, RELEASE, or `<` / `>` › *Learn*, then press the switch.
 - **Right-click any knob** › *Learn*, then move an expression pedal (MIDI CC). Pitch, Wet, Gliss…
 - A green dot means it's mapped. Works standalone and in Ableton (route a MIDI track to White Nights). In Ableton you can also MIDI Map the knobs and the "(footswitch)" parameters.
-- **Footswitch mode:** *Every change* for latching CC switches, *Press only* for momentary ones.
+- **Footswitch mode:** *Every change* for latching CC switches, *Press only* for momentary ones. Learning a momentary switch sets this by itself. Presets leave it alone.
 
 ## Limits in 0.1
 

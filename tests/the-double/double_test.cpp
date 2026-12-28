@@ -105,7 +105,7 @@ int main()
 
         p.learn (TheDoubleProcessor::actHold); r.m.addEvent (MidiMessage::controllerEvent (1, 22, 127), 0); r.silence (0.01);
         CHECK (p.getMapping (TheDoubleProcessor::actHold) >= 0 && r.ccs.empty(), "HOLD learned CC 22, and the switch isn't passed to the synth");
-        r.play (pluck (52, 0.3));
+        r.silence (1.0); r.play (pluck (52, 0.3));
         r.m.addEvent (MidiMessage::controllerEvent (1, 22, 0), 0); r.silence (0.5);
         CHECK (r.held == 1, "footswitch holds at once, before the screen catches up");
         p.timerCallback(); CHECK (r.get (id::hold) > 0.5f, "...and the button follows");
@@ -114,6 +114,10 @@ int main()
         r.set (id::fsMode, 2); r.play (pluck (52, 0.3)); r.m.addEvent (MidiMessage::controllerEvent (1, 22, 0), 0); r.silence (0.002);
         r.m.addEvent (MidiMessage::controllerEvent (1, 22, 127), 0); r.silence (0.4); CHECK (r.held == 1, "'only while held': pressed");
         r.m.addEvent (MidiMessage::controllerEvent (1, 22, 0), 0); r.silence (0.05); p.timerCallback(); CHECK (r.held == 0, "'only while held': let go");
+
+        r.set (id::fsMode, 0); r.set (id::hold, 0); r.silence (0.05); p.learn (TheDoubleProcessor::actHold);
+        for (int i = 0; i < 2; ++i) { r.m.addEvent (MidiMessage::controllerEvent (1, 23, 127), 0); r.silence (0.2); r.m.addEvent (MidiMessage::controllerEvent (1, 23, 0), 0); r.silence (0.05); p.timerCallback(); CHECK (r.get (id::fsMode) == 1.0f && (r.get (id::hold) > 0.5f) == (i == 1), (i == 0 ? "momentary switch recognised while learning" : "one press, one flip")); }
+        r.set (id::hold, 0); r.silence (0.05); p.learn (TheDoubleProcessor::actHold); r.m.addEvent (MidiMessage::controllerEvent (1, 22, 127), 0); r.silence (1.0);
 
         std::cout << "Presets and state\n";
         CHECK (p.presets.names().size() >= 6, "factory presets");

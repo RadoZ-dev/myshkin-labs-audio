@@ -35,8 +35,13 @@ int main() {
   std::cout << "MIDI learn\n";
   p.learn (WhiteNightsProcessor::actFreeze); m.addEvent (MidiMessage::controllerEvent (1, 30, 127), 0); block (true);
   CHECK (p.getMapping (0) >= 0, "FREEZE learned CC 30");
+  secs (1.0, true);
   m.addEvent (MidiMessage::controllerEvent (1, 30, 0), 0); secs (0.2, true);
   CHECK (p.engine.frozen.load(), "CC 30 freezes");
+  { auto* rel = p.params.getParameter (id::release); rel->setValueNotifyingHost (rel->getValue() > 0.5f ? 0.0f : 1.0f); secs (1.5, true); CHECK (! p.engine.frozen.load(), "released"); }
+  p.learn (WhiteNightsProcessor::actFreeze);
+  for (int i = 0; i < 2; ++i) { m.addEvent (MidiMessage::controllerEvent (1, 30, 127), 0); secs (0.2, true); m.addEvent (MidiMessage::controllerEvent (1, 30, 0), 0); secs (0.2, true); p.timerCallback();
+    CHECK (p.params.getRawParameterValue (id::fsMode)->load() == 1.0f && p.engine.frozen.load() == (i == 1), (i == 0 ? "momentary switch recognised while learning" : "one press, one freeze")); }
   p.learn (WhiteNightsProcessor::knobBase + 6); m.addEvent (MidiMessage::controllerEvent (1, 11, 64), 0); block (false);
   CHECK (p.getMapping (WhiteNightsProcessor::knobBase + 6) >= 0, "PITCH knob learned CC 11 (expression pedal)");
   m.addEvent (MidiMessage::controllerEvent (1, 11, 127), 0); block (false); p.timerCallback();

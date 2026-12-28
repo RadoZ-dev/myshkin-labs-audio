@@ -114,7 +114,10 @@ void TheDoubleProcessor::setSwitch (int a, bool on)
 
 void TheDoubleProcessor::handleMidi (const MidiBuffer& midi)
 {
-    const int mode = (int) std::lround (fsMode->load());
+    int mode = (int) std::lround (fsMode->load());
+
+    if (mode == everyMessage && switchLearn.foundMomentary())
+        mode = pressFlips;
 
     for (const auto meta : midi)
     {
@@ -144,6 +147,12 @@ void TheDoubleProcessor::handleMidi (const MidiBuffer& midi)
         if (key < 0)
             continue;
 
+        if (switchLearn.isRelease (m, key))
+        {
+            if (mode == everyMessage) mode = pressFlips;
+            continue;
+        }
+
         if (const int t = learnTarget.load(); t >= 0)
         {
             if (t >= knobBase)
@@ -160,6 +169,7 @@ void TheDoubleProcessor::handleMidi (const MidiBuffer& midi)
                     if (sm.load() == key) sm = -1;
 
                 switchMap[(size_t) t] = key;
+                switchLearn.learned (m, key, getSampleRate());
                 learnTarget = -1;
             }
             continue;
@@ -226,6 +236,7 @@ void TheDoubleProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& m
     stepParam (prevPreset, lastPrevParam, -1);
 
     handleMidi (midi);
+    switchLearn.advance (buffer.getNumSamples());
     readSettings();
     output.clear();
 
@@ -249,6 +260,8 @@ void TheDoubleProcessor::processBlockBypassed (AudioBuffer<float>& buffer, MidiB
 
 void TheDoubleProcessor::timerCallback()
 {
+    switchLearn.apply (fsMode->load() < 0.5f, [this] { if (auto* p = params.getParameter (id::fsMode)) p->setValueNotifyingHost (p->convertTo0to1 (1.0f)); });
+
     for (size_t w = 0; w < wanted.size(); ++w)
         if (int now = wanted[w].load(); now >= 0)
         {

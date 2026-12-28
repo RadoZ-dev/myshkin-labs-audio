@@ -270,6 +270,7 @@ int main()
 
         p.learn (1 * 4 + 0); m.addEvent (MidiMessage::controllerEvent (1, 20, 127), 0); block();
         CHECK (p.getMapping (4) >= 0 && p.learning() < 0, "MIDI learn: CC 20 -> loop 2 REC/PLAY");
+        for (int i = 0; i < 200; ++i) block();
         m.addEvent (MidiMessage::controllerEvent (1, 20, 0), 0); block();
         CHECK (p.engine.getState (1) == State::recording, "CC 20 triggers loop 2");
         m.addEvent (MidiMessage::programChange (1, 3), 0); block();
@@ -296,6 +297,15 @@ int main()
         CHECK (q.getMapping (4) == p.getMapping (4) && q.getMapping (StarLooperProcessor::actNext) >= 0, "MIDI map saved with the project");
         CHECK (q.params.getRawParameterValue (id::playMode)->load() == p.params.getRawParameterValue (id::playMode)->load(), "settings saved with the project");
         p.presets.remove ("zz test");
+
+        {
+            StarLooperProcessor s; s.setPlayConfigDetails (2, 2, SR, BS); s.prepareToPlay (SR, BS); AudioBuffer<float> sb (2, BS); MidiBuffer sm;
+            auto cc = [&] (int v) { sm.addEvent (MidiMessage::controllerEvent (1, 24, v), 0); for (int i = 0; i < 40; ++i) { sb.clear(); s.processBlock (sb, sm); sm.clear(); } };
+            s.learn (0); cc (127); cc (0); CHECK (s.engine.getState (0) == State::empty, "letting go after learning isn't a press");
+            s.timerCallback(); CHECK (s.params.getRawParameterValue (id::fsMode)->load() == 1.0f, "momentary switch recognised while learning");
+            s.presets.load (s.presets.names()[0]); CHECK (s.params.getRawParameterValue (id::fsMode)->load() == 1.0f, "a preset leaves the footswitch mode alone");
+            cc (127); cc (0); CHECK (s.engine.getState (0) == State::recording, "one press: recording"); cc (127); cc (0); CHECK (s.engine.getState (0) == State::playing, "one press: playing");
+        }
 
         std::cout << "Hold STOP to clear\n";
         {
@@ -335,7 +345,7 @@ int main()
             setP (id::holdClear, 1);
 
             // latching switches can't be held: nothing is cleared
-            setP (id::fsMode, 0); h.engine.post (0, cmdRecPlay); run (0.05);
+            h.timerCallback(); setP (id::fsMode, 0); h.engine.post (0, cmdRecPlay); run (0.05);
             hm.addEvent (MidiMessage::controllerEvent (1, 21, 127), 0); run (2.0);
             CHECK (h.engine.getState (0) == State::stopped, "'Every change' mode: a toggle switch never clears");
 

@@ -143,6 +143,12 @@ void StarLooperProcessor::handleMidi (const MidiBuffer& midi, bool everyChange)
         if (key < 0)
             continue;
 
+        if (switchLearn.isRelease (m, key))
+        {
+            everyChange = false;
+            continue;
+        }
+
         if (const int a = learnAction.load(); a >= 0 && ! m.isNoteOff() && ! (m.isController() && up))
         {
             for (auto& mm : midiMap)            // one switch = one action
@@ -150,6 +156,7 @@ void StarLooperProcessor::handleMidi (const MidiBuffer& midi, bool everyChange)
                     mm = -1;
 
             midiMap[(size_t) a] = key;
+            switchLearn.learned (m, key, getSampleRate());
             learnAction = -1;
             continue;
         }
@@ -216,7 +223,7 @@ void StarLooperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& 
     readSettings();
 
     // footswitches: parameters flipped by Ableton's MIDI Map or GuitaRack's MIDI learn
-    const bool everyChange = fsMode->load() < 0.5f;
+    const bool everyChange = fsMode->load() < 0.5f && ! switchLearn.foundMomentary();
 
     auto fired = [everyChange] (float v, float& last)
     {
@@ -248,6 +255,7 @@ void StarLooperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& 
     if (fired (prevPreset->load(), lastPrev))  --presetSteps;
 
     handleMidi (midi, everyChange);
+    switchLearn.advance (buffer.getNumSamples());
     midi.clear();
     clock += buffer.getNumSamples();
     checkHolds();
@@ -300,6 +308,8 @@ Steinberg::tresult PLUGIN_API StarLooperProcessor::Link::queryInterface (const S
 
 void StarLooperProcessor::timerCallback()
 {
+    switchLearn.apply (fsMode->load() < 0.5f, [this] { if (auto* p = params.getParameter (id::fsMode)) p->setValueNotifyingHost (p->convertTo0to1 (1.0f)); });
+
     // preset footswitches are applied on the message thread
     const int steps = presetSteps.exchange (0);
 

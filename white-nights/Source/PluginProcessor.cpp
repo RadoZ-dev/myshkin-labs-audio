@@ -151,6 +151,12 @@ void WhiteNightsProcessor::handleMidi (const MidiBuffer& midi, bool everyChange,
         if (key < 0)
             continue;
 
+        if (switchLearn.isRelease (m, key))
+        {
+            everyChange = false;
+            continue;
+        }
+
         if (const int t = learnTarget.load(); t >= 0)
         {
             if (t >= knobBase)
@@ -167,6 +173,7 @@ void WhiteNightsProcessor::handleMidi (const MidiBuffer& midi, bool everyChange,
                     if (sm.load() == key) sm = -1;
 
                 switchMap[(size_t) t] = key;
+                switchLearn.learned (m, key, getSampleRate());
                 learnTarget = -1;
             }
             continue;
@@ -192,7 +199,7 @@ void WhiteNightsProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&
     ScopedNoDenormals noDenormals;
     readSettings();
 
-    const bool everyChange = fsMode->load() < 0.5f;
+    const bool everyChange = fsMode->load() < 0.5f && ! switchLearn.foundMomentary();
     const bool momentary = settings.mode == modeMomentary;
 
     // footswitch parameters (Ableton MIDI Map / GuitaRack MIDI learn)
@@ -236,6 +243,7 @@ void WhiteNightsProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&
     stepParam (prevPreset, lastPrevParam, -1);
 
     handleMidi (midi, everyChange, momentary);
+    switchLearn.advance (buffer.getNumSamples());
     midi.clear();
 
     auto main = getBusBuffer (buffer, false, 0);
@@ -247,6 +255,8 @@ void WhiteNightsProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&
 
 void WhiteNightsProcessor::timerCallback()
 {
+    switchLearn.apply (fsMode->load() < 0.5f, [this] { if (auto* p = params.getParameter (id::fsMode)) p->setValueNotifyingHost (p->convertTo0to1 (1.0f)); });
+
     const int steps = presetSteps.exchange (0);
 
     if (steps != 0)
