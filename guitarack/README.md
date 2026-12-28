@@ -71,8 +71,16 @@ be automated or put on a macro / quick control.
 
 - **Audio / MIDI** button: pick the ASIO driver, inputs, buffer size (64–128 samples).
 - MIDI inputs (MP-100) open automatically.
-- Tempo: BPM box or **Tap**. (Ableton Link was removed in 0.4: to follow a DAW, use the plugin inside it.)
+- Tempo: BPM box or **Tap**. With StarLooper in the rack, its first loop sets the tempo – see below. (Ableton Link was removed in 0.4: to follow a DAW, use the plugin inside it.)
 - First launch imports the session from the old GuitarRack app.
+
+## Tempo from StarLooper (0.6)
+
+Without a DAW, GuitaRack follows StarLooper (0.2 or newer): when you close the first loop, the delays, step sequencers and everything else that follows the tempo take over its tempo, with bar 1 at the start of the loop. The toolbar says *Tempo from loop*, and the BPM box and Tap are off for as long as there is a loop, also a stopped one. Clear the loops and the tempo stays, but it's yours to change again.
+
+Inside a DAW, both follow the DAW. With the transport stopped they keep the DAW's tempo, and the bars start with your loop.
+
+StarLooper belongs in **Output**. If there are several, the first one with a loop leads. A StarLooper that is switched off doesn't.
 
 ## Guitar and microphone (0.5)
 

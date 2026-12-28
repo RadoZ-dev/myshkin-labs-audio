@@ -4,7 +4,7 @@ Guitar plugins and live tools by **Myshkin Labs** ([myshkinlabs.dev](https://www
 
 | | What it is | Formats |
 |---|---|---|
-| [**GuitaRack**](guitarack/) | Live guitar rig host: always-on input chain, switchable presets (single / parallel / A-B chains), always-on output chain. MP-100 / MIDI footswitch control, step sequencers for any plugin parameter, tempo sync (DAW, tap). | VST3 + standalone |
+| [**GuitaRack**](guitarack/) | Live guitar rig host: always-on input chain, switchable presets (single / parallel / A-B chains), always-on output chain. MP-100 / MIDI footswitch control, step sequencers for any plugin parameter, tempo sync (DAW, StarLooper's first loop, tap). | VST3 + standalone |
 | [**StarLooper**](starlooper/) | Three-track RC-600-style looper: parallel / serial / chain playback, reverse, one-shot, quantize, presets, hold-to-clear, MIDI learn. | VST3 + standalone |
 | [**White Nights**](white-nights/) | Superego-style spectral freeze: latch / momentary / auto, true partial gliss, layers, pitch, octaves, MIDI + expression-pedal learn. | VST3 + standalone |
 | [**The Double**](the-double/) | Single-note guitar to MIDI: play any synth from your guitar, with bends and hammer-ons. Works inside GuitaRack. | VST3 + standalone |
@@ -60,6 +60,7 @@ Linux needs the usual JUCE packages (ALSA, FreeType, fontconfig, X11 headers; se
 cmake/            shared setup: JUCE, branding
 shared/branding/  Myshkin Labs look: font, artwork, colours, LookAndFeel
 shared/plugin/    parameters, presets, MIDI learn and editor shared by the newer effects
+shared/tempolink/ how GuitaRack follows StarLooper's tempo
 shared/tracking/  single-note pitch tracking (The Double, Demons)
 guitarack/        GuitaRack source, icon, README
 starlooper/       StarLooper source, icon, README

@@ -1,11 +1,11 @@
 cmake_minimum_required(VERSION 3.22)
-project(StarLooper VERSION 0.1.2 LANGUAGES C CXX)
+project(StarLooper VERSION 0.2.0 LANGUAGES C CXX)
 
 # Shared JUCE + Myshkin Labs branding setup (also works when this folder is built on its own)
 include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/MyshkinDependencies.cmake)
 
 juce_add_plugin(StarLooper
-    VERSION 0.1.2
+    VERSION 0.2.0
     PRODUCT_NAME "StarLooper"
     COMPANY_NAME "Myshkin Labs"
     COMPANY_WEBSITE "https://www.myshkinlabs.dev"
@@ -51,4 +51,5 @@ target_link_libraries(StarLooper
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
 
-target_include_directories(StarLooper PRIVATE Source)     # Source/ProductName.h for the branding
+target_include_directories(StarLooper PRIVATE Source     # Source/ProductName.h for the branding
+    ${CMAKE_CURRENT_SOURCE_DIR}/../shared/tempolink)

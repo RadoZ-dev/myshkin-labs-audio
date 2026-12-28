@@ -412,7 +412,7 @@ StarLooperEditor::StarLooperEditor (StarLooperProcessor& p)
     addCombo (switchMode, id::switchMode);
     addCombo (fsMode, id::fsMode);
     addCombo (tempoSrc, id::tempoSrc);
-    tempoSrc.setTooltip ("From host: loops lock to Ableton's (or GuitaRack's) tempo and bars.  First loop sets it: play freely, the first loop defines the tempo (solo gigs)");
+    tempoSrc.setTooltip ("Auto: in a DAW the loops lock to its tempo and bars; without one, play freely and the first loop sets the tempo (GuitaRack follows it).  First loop always sets it: ignore the DAW too");
     playMode.setTooltip ("Parallel: loops play together.  Serial: one loop at a time (song sections).  Chain: loops take turns by themselves");
     switchMode.setTooltip ("Serial/Chain: when you start another loop, switch right away or when the current loop ends");
     fsMode.setTooltip ("Use 'Every change' for latching switches (MP-100 CC toggles), 'Press only' for momentary ones");

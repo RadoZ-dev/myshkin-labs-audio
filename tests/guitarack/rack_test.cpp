@@ -405,6 +405,66 @@ int main()
         g.removeSeqTarget (0, 1); play (512); CHECK (near (in1->k->get(), 0.3f)); g.removeSlot (secOutput, 1); CHECK (q.targets.empty()); g.removeSequencer (0); CHECK (g.presets[0]->sequencers.size() == 2); play (512);
         std::cout << "sequencers: range, glide, directions, knobs put back, footswitches, saving, assigning checked\n";
     }
+    // ---- the real StarLooper sets GuitaRack's tempo; a DAW sets both ----
+    {
+        Engine g; g.prepare (48000.0, 256); gE = &g; g.requestedBpm = 133.0;
+        g.addSequencer(); auto& q = *g.presets[0]->sequencers[0];
+        VST3PluginFormat fmt; OwnedArray<PluginDescription> found; fmt.findAllTypesForFile (found, STARLOOPER_VST3); String err;
+        auto addSlot = [&] (Chain& c, std::unique_ptr<AudioPluginInstance> p, const PluginDescription& d) { auto s = std::make_unique<Slot>(); s->plugin = std::move (p); s->plugin->setPlayHead (&g.playHead); s->desc = d; s->prepare (48000.0, 256); auto* r = s.get(); c.slots.push_back (std::move (s)); return r; };
+        auto* sl = addSlot (g.outputChain, fmt.createInstanceFromDescription (*found[0], 48000.0, 256, err), *found[0]);
+        auto* fx = new GainPlug (1.0f); auto* other = addSlot (g.presets[0]->a, std::unique_ptr<AudioPluginInstance> (fx), {});
+        CHECK (sl->tempoLink != nullptr && other->tempoLink == nullptr);
+
+        AudioBuffer<float> b (2, 256); MidiBuffer m; FakeHost daw; AudioPlayHead* host = nullptr;
+        auto run = [&] (int blocks) { for (int i = 0; i < blocks; ++i) { for (int k = 0; k < 256; ++k) { b.setSample (0, k, 0.3f); b.setSample (1, k, 0.0f); } g.process (b, 1, 2, m, host); if (daw.playing) daw.ppq += 256 / 48000.0 * daw.bpm / 60.0; } };
+        bool sw = false;
+        auto param = [&] (const String& n) { for (auto* p : sl->plugin->getParameters()) if (p->getName (64) == n) return p; CHECK (false); return (AudioProcessorParameter*) nullptr; };
+        auto press = [&] { sw = ! sw; param ("Loop 1 REC/PLAY (footswitch)")->setValueNotifyingHost (sw ? 1.0f : 0.0f); };
+        auto clear = [&] { static bool c = false; c = ! c; param ("Loop 1 CLEAR (footswitch)")->setValueNotifyingHost (c ? 1.0f : 0.0f); run (2); };
+
+        run (37); CHECK (std::abs (g.bpm.load() - 133.0) < 1e-9 && ! g.tempoFromLoop.load());
+        q.start = 5.5;
+        press(); run (450);                                                             // 450 x 256 samples = 2.4 s = 4 beats at 100
+        CHECK (std::abs (g.bpm.load() - 133.0) < 1e-9);                                 // recording began at once, tempo still ours
+        press(); run (2);
+        CHECK (g.tempoFromLoop.load() && ! g.tempoFromHost.load() && std::abs (g.bpm.load() - 100.0) < 1e-6 && std::abs (fx->seenBpm - 100.0) < 1e-6);
+        CHECK (std::abs (q.start) < 1e-9);
+        std::cout << "loop of 2.4 s: GuitaRack at " << g.bpm.load() << " BPM\n";
+        // the loop began at block 37: ours and the plugins' beat 0 is exactly there, and stays there
+        CHECK (std::abs (fx->seenPpq - 451 * 256 / 28800.0) < 1e-6);
+        run (20000); CHECK (std::abs (fx->seenPpq - 20451 * 256 / 28800.0) < 1e-6);
+        g.requestedBpm = 80.0; run (2); CHECK (std::abs (g.bpm.load() - 100.0) < 1e-6);        // the loop leads
+        {
+            SharedResourcePointer<brand::LookAndFeel> look; MainComponent ui (g); ui.setLookAndFeel (&look.get()); ui.setSize (1240, 600); ui.timerCallback();
+            CHECK (ui.tempoLabel.getText() == "Tempo from loop" && ! ui.bpmSlider.isEnabled());
+            auto img = ui.createComponentSnapshot (ui.getLocalBounds(), true, 1.0f); ui.setLookAndFeel (nullptr);
+            const auto f = File::getSpecialLocation (File::tempDirectory).getChildFile ("guitarack-loop.png"); f.deleteFile(); FileOutputStream os (f); PNGImageFormat().writeImageToStream (img, os);
+        }
+        sl->bypassed = true; const double before = g.beatNow.load(); run (100); CHECK (! g.tempoFromLoop.load() && std::abs (g.beatNow.load() - before - 100 * 256 / 28800.0) < 1e-6); sl->bypassed = false; run (3);
+        clear(); CHECK (! g.tempoFromLoop.load() && std::abs (g.bpm.load() - 100.0) < 1e-6);    // cleared: tempo stays...
+        g.requestedBpm = 90.0; run (2); CHECK (std::abs (g.bpm.load() - 90.0) < 1e-9);          // ...and is ours again
+
+        // a DAW: both follow it
+        host = &daw; daw.bpm = 120.0; daw.ppq = 0.5; daw.playing = true; run (1);
+        press(); run (100); CHECK (std::abs (g.bpm.load() - 120.0) < 1e-9 && g.tempoFromHost.load());
+        tempolink::ITempoLink& link = *sl->tempoLink; double lb = 0, beat = 0;
+        CHECK (link.getLoopClock (&lb, &beat) == 0);
+        run (650); press(); run (400);                                                  // about a bar: becomes exactly one, from bar line to bar line
+        CHECK (link.getLoopClock (&lb, &beat) != 0 && std::abs (lb - 120.0) < 1e-9 && std::abs (std::remainder (beat - daw.ppq, 4.0)) < 0.001);
+        CHECK (std::abs (g.bpm.load() - 120.0) < 1e-9 && ! g.tempoFromLoop.load() && std::abs (fx->seenPpq - (daw.ppq - 256 / 24000.0)) < 1e-6);
+        clear();
+
+        // the DAW stands still: its tempo, but recording starts at once and the bars are the loop's
+        daw.playing = false; run (13);
+        press(); run (370); press(); run (20);
+        CHECK (link.getLoopClock (&lb, &beat) != 0 && std::abs (lb - 120.0) < 1e-9 && std::abs (g.bpm.load() - 120.0) < 1e-9 && std::abs (fx->seenPpq - 389 * 256 / 24000.0) < 1e-6);
+        clear();
+
+        // "First loop always sets it": the looper ignores the DAW, GuitaRack doesn't
+        param ("Tempo")->setValueNotifyingHost (1.0f); daw.playing = true; run (3); press(); run (450); press(); run (3);
+        CHECK (link.getLoopClock (&lb, &beat) != 0 && std::abs (lb - 100.0) < 1e-6 && std::abs (g.bpm.load() - 120.0) < 1e-9 && ! g.tempoFromLoop.load());
+        std::cout << "tempo: loop leads GuitaRack, DAW leads both\n";
+    }
     std::cout << (fails == 0 ? "ALL PASSED\n" : "FAILURES\n");
     return fails;
 }

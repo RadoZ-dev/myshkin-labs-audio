@@ -246,6 +246,8 @@ void Slot::prepare (double sampleRate, int blockSize)
     plugin->setRateAndBufferSizeDetails (sampleRate, blockSize);
     plugin->prepareToPlay (sampleRate, blockSize);
 
+    tempoLink = tempolink::find (*plugin);
+
     numIn  = plugin->getTotalNumInputChannels();
     numOut = plugin->getTotalNumOutputChannels();
     mainIn = plugin->getBusCount (true) > 0 ? jmin (numIn, plugin->getMainBusNumInputChannels()) : numIn;
@@ -335,7 +337,17 @@ void Slot::process (AudioBuffer<float>& stereo, int n, MidiBus& bus)
         for (const auto e : midi)
             heldIn.update (e.getMessage());
 
+    if (tempoLink != nullptr)
+        tempoLink->setRigClock (bus.rigClock);
+
     plugin->processBlock (view, midi);
+
+    if (tempoLink != nullptr && bus.loopBpm <= 0.0)         // two loopers: the first one with a loop leads
+        if (double b = 0.0, beat = 0.0; tempoLink->getLoopClock (&b, &beat) != 0 && b > 0.0)
+        {
+            bus.loopBpm = b;
+            bus.loopBeat = beat;
+        }
 
     if (isSynth)
     {
@@ -1502,6 +1514,25 @@ void Engine::updateTempo (int64 blockStart, int offset, int n)
         // DAW stopped: keep running on our own clock at the DAW's tempo
     }
 
+    // No DAW: the loop sets the tempo. Its bars count too, also while a DAW stands still.
+    const bool hasLoop = bus.loopBpm > 0.0;
+    tempoFromLoop = hasLoop && hostBpm <= 0.0;
+
+    if (tempoFromLoop.load())
+        internalBpm = tempo = bus.loopBpm;          // and it stays when the loop is cleared
+
+    if (hasLoop && ! hostBeatValid)
+    {
+        if (std::abs (bus.loopBeat - beat) > 0.001)     // a new loop, or loops started again: patterns begin with it
+            for (auto& p : presets)
+                for (auto& q : p->sequencers)
+                    q->start = 0.0;
+
+        beat = bus.loopBeat;
+    }
+
+    bus.rigClock = hostBpm <= 0.0 ? tempolink::ownClock : hostBeatValid ? tempolink::dawPlaying : tempolink::dawStopped;
+
     auto& info = playHead.info;
     info.setBpm (tempo);
     info.setPpqPosition (beat);
@@ -1581,6 +1612,7 @@ void Engine::processChunk (const float* const* in, int numIn, float* const* out,
     bus.external.addEvents (forwardMidi, offset, n, -offset);
     bus.notes.clear();
     bus.upstream = nullptr;
+    bus.loopBpm = 0.0;
     bus.panic = panicCount.load();
 
     if (seenPanic != bus.panic)

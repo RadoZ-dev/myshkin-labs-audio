@@ -112,7 +112,6 @@ void PresetManager::writeFactoryPresets()
 
         { "04 Beatbox + guitar", {
             { id::playMode, modeParallel },
-            { id::tempoSrc, 1 },
             { t (0, "input"), inSecond }, { t (0, "recAction"), recToDub },
             { t (1, "input"), inFirst },  { t (2, "input"), inFirst }, { t (2, "measure"), measAuto } } },
 

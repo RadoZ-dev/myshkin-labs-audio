@@ -194,6 +194,42 @@ int main()
         CHECK (r.e.getState (0) == State::playing && r.e.getState (1) == State::stopped, "and back to loop 1");
     }
 
+    std::cout << "The loop's clock, for GuitaRack\n";
+    {
+        for (double beats : { 1.0, 2.0, 4.0, 8.0, 16.0, 32.0 })
+        {
+            const double g = Engine::guessBpm (beats * 0.6);
+            CHECK (std::abs (g - 100.0) < 1e-6, std::to_string ((int) beats) + " beats at 100 BPM recognised");
+        }
+        bool inRange = true;
+        for (double s = 0.05; s < 60.0; s += 0.01) { const double g = Engine::guessBpm (s); inRange &= g >= 70.0 && g < 140.0; }
+        CHECK (inRange, "every loop length gives a tempo");
+
+        Rig r; r.in = sig; double b = 0, beat = 0;
+        r.run (BS * 7);
+        CHECK (! r.e.getClock (b, beat), "no loop: no clock");
+        r.press (0, cmdRecPlay); r.run (BS * 100);
+        CHECK (! r.e.getClock (b, beat), "still recording the first loop: no clock");
+        r.press (0, cmdRecPlay); r.run (BS);
+        const int64 start = r.T (0).recStart; const double len = r.e.getLength (0);
+        CHECK (r.e.getClock (b, beat) && std::abs (b * len / SR / 60.0 - std::round (b * len / SR / 60.0)) < 1e-9, "loop closed: a whole number of beats");
+        r.run (BS * 1000); r.e.getClock (b, beat);
+        CHECK (std::abs (beat - (double) (r.e.getNow() - start) / SR * b / 60.0) < 1e-9, "position counted from the start of the loop");
+        r.press (0, cmdStop); r.run (BS * 50);
+        CHECK (r.e.getClock (b, beat), "stopped loop keeps the tempo");
+        r.press (0, cmdRecPlay); r.run (BS); r.e.getClock (b, beat);
+        CHECK (std::abs (beat - BS / SR * b / 60.0) < 1e-9, "started again: from beat 0");
+        r.press (0, cmdClear); r.run (BS);
+        CHECK (! r.e.getClock (b, beat), "cleared: no clock");
+
+        Rig m; m.in = sig; m.s.manualBpm = 60.0f; m.s.track[0].measure = meas1; m.press (0, cmdRecPlay); m.run (48000 * 5); m.e.getClock (b, beat);
+        CHECK (std::abs (b - 60.0) < 1e-6, "length set to 1 bar: that's the tempo, no guessing");
+
+        Rig h; h.in = sig; h.press (0, cmdRecPlay); h.run (BS * 200); h.press (0, cmdRecPlay); h.run (BS * 50);       // shorter than a bar
+        h.press (1, cmdRecPlay); h.run (BS * 200);
+        CHECK (h.e.getState (1) == State::recording && (h.T (1).recStart - h.T (0).recStart) % h.e.getLength (0) == 0, "short first loop: the next one starts on its repeat");
+    }
+
     std::cout << "DAW tempo: fixed bars, one-shot, quantized start\n";
     {
         Rig r; r.in = sig; r.hostBpm = 120; r.playing = true; r.ppq = 0.5;   // half a beat into the bar

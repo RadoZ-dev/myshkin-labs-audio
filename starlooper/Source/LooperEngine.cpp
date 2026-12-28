@@ -127,8 +127,8 @@ int64 Engine::quantize (int64 t, const Settings& s, bool trackQuantize) const
 
     double unit = barSamples (s);
 
-    if (unit <= 0.0)
-        unit = (double) masterLen;
+    if (hostBpm <= 0.0 && masterLen > 0)        // a first loop shorter than a bar: it is the grid
+        unit = unit > 0.0 ? jmin (unit, (double) masterLen) : (double) masterLen;
 
     if (unit <= 0.0)
         return t;
@@ -376,6 +376,30 @@ void Engine::stopRecording (int k, const Settings& s, int64 t, bool thenStop)
     }
 }
 
+// The loop is 1, 2 or 4 beats, or 1, 2, 4, 8 or 16 bars of 4/4. Doubling that doubles the tempo, so exactly
+// one of them lands between 70 and 140 BPM, whatever the length.
+double Engine::guessBpm (double loopSeconds)
+{
+    double b = 60.0 / jmax (0.001, loopSeconds);
+
+    while (b < 70.0)    b *= 2.0;
+    while (b >= 140.0)  b *= 0.5;
+
+    return b;
+}
+
+bool Engine::getClock (double& bpmOut, double& beatOut) const
+{
+    const double b = hostBpm > 0.0 ? hostBpm : loopBpm;
+
+    if (masterTrack < 0 || ! gridValid || b <= 0.0)
+        return false;
+
+    bpmOut = b;
+    beatOut = (double) (now - gridOrigin) / sr * b / 60.0;
+    return true;
+}
+
 void Engine::finalizeRecording (int k, const Settings& s, int64 tEnd)
 {
     auto& tr = tracks[(size_t) k];
@@ -402,19 +426,9 @@ void Engine::finalizeRecording (int k, const Settings& s, int64 tEnd)
 
         if (hostBpm <= 0.0)
         {
-            // guess the tempo: the loop is 1, 2, 4, 8 or 16 bars of 4/4 between 70 and 140 BPM
             const double secs = (double) tr.length / sr;
-            double best = 0.0;
-
-            for (int bars : { 1, 2, 4, 8, 16 })
-            {
-                const double b = bars * 240.0 / secs;
-
-                if (b >= 70.0 && b <= 140.0 && (best <= 0.0 || std::abs (b - 105.0) < std::abs (best - 105.0)))
-                    best = b;
-            }
-
-            loopBpm = best;
+            loopBpm = ts.measure >= meas1 ? (1 << (ts.measure - meas1)) * 240.0 / secs     // you said how many bars it is
+                                          : guessBpm (secs);
         }
     }
 

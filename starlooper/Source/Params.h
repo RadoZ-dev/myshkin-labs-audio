@@ -65,7 +65,7 @@ inline AudioProcessorValueTreeState::ParameterLayout createLayout()
     number (id::loopsLevel, "Loops level", { 0.0f, 1.5f, 0.01f }, 1.0f, "");
     toggle (id::holdClear,  "Hold STOP to clear", true);
     number (id::holdTime,   "Hold time", { 0.4f, 3.0f, 0.05f }, 1.5f, "s");
-    choice (id::tempoSrc,   "Tempo", { "From host (Ableton / GuitaRack)", "First loop sets it" }, 0);
+    choice (id::tempoSrc,   "Tempo", { "Auto: DAW, or first loop", "First loop always sets it" }, 0);
     choice (id::fsMode,     "Footswitch mode", { "Every change (toggle switches)", "Press only (momentary switches)" }, 0);
 
     for (int k = 0; k < numTracks; ++k)

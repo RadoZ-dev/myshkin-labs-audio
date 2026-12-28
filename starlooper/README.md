@@ -1,4 +1,4 @@
-# StarLooper 0.1 — Myshkin Labs
+# StarLooper 0.2 — Myshkin Labs
 
 Three-track looper (RC-600 style, no effects) as a **VST3 plugin** for Ableton and a **standalone app** for gigs without a laptop DAW.
 
@@ -44,9 +44,20 @@ Results: `build\starlooper\StarLooper_artefacts\Release\Standalone\StarLooper.ex
 - **Serial:** one loop at a time, for song sections. Starting another loop switches over either immediately or at the end of the current loop (**Switch**).
 - **Chain:** loops take turns by themselves, each playing for its *Chain x* repeats (verse ×4 → chorus ×4 → bridge ×2 …). ALL START/STOP starts the chain.
 
-**Tempo:** *From host* locks loops to Ableton's (or GuitaRack's) tempo and bar lines. *First loop sets it* ignores the host: play freely and the first loop defines the tempo — use this for solo gigs, also when StarLooper runs inside GuitaRack (GuitaRack always reports a running clock).
+**Tempo:** who sets it depends on where StarLooper runs.
 
-**Sync:** the first loop sets the tempo (StarLooper guesses 70–140 BPM). In Ableton, the DAW tempo and bar lines are used while the transport runs. **Dry through:** passes your live signal through (turn it off if you already hear the dry signal elsewhere). **Auto rec:** an armed loop starts recording when you start playing (threshold in dB).
+| | *Auto* (default) | *First loop always sets it* |
+|---|---|---|
+| In a DAW | the DAW's tempo and bar lines | the first loop; the DAW is ignored |
+| Inside GuitaRack, no DAW | the first loop, and **GuitaRack follows it** | the same |
+| Inside GuitaRack in a DAW | both follow the DAW | the loops ignore the DAW, GuitaRack follows it |
+| Standalone | the first loop | the same |
+
+While the DAW's transport is stopped, its tempo still counts, but recording starts the moment you press.
+
+The tempo is worked out from the length of the first loop: 1, 2 or 4 beats, or 1–16 bars (doubling each time) of 4/4, whichever lands between 70 and 140 BPM. A loop of 3 or 6 bars, or one in 3/4, therefore gets the wrong tempo. It isn't found by listening for beats, so close the loop on the beat. With **Length** set to a number of bars, that number is used instead.
+
+**Sync:** the first loop sets the tempo (see above). In Ableton, the DAW tempo and bar lines are used while the transport runs. **Dry through:** passes your live signal through (turn it off if you already hear the dry signal elsewhere). **Auto rec:** an armed loop starts recording when you start playing (threshold in dB).
 
 ## Presets
 
@@ -60,9 +71,9 @@ The `<` / `>` buttons step through presets. Presets are stored in `%APPDATA%\Mys
 - **Footswitch mode:** *Every change* for latching MP-100 CC switches (each press flips 0/127), *Press only* for momentary switches.
 - **Hold to clear:** hold a loop's **STOP** to clear that loop, hold **ALL START/STOP** to clear all loops (default 1.5 s, adjustable; can be turned off). Works with the mouse, and with footswitches that send both press and release: set the MP-100 switch to momentary CC (127 on press, 0 on release) and Footswitch mode to *Press only*. Notes work too. Latching (toggle) switches can't be held — they only send one message per press.
 - The MIDI map is saved with the Ableton set / standalone state.
-- **Inside GuitaRack** (0.2.1 or newer): GuitaRack passes on every MIDI message it doesn't use itself. Use **CCs** for StarLooper's switches: Program Changes that match a GuitaRack preset switch GuitaRack, and CCs mapped in GuitaRack stay with GuitaRack. Put StarLooper in GuitaRack's **output section**: plugins inside a preset are swapped out when you change preset.
+- **Inside GuitaRack** (0.6 or newer to follow the loop's tempo): GuitaRack passes on every MIDI message it doesn't use itself. Use **CCs** for StarLooper's switches: Program Changes that match a GuitaRack preset switch GuitaRack, and CCs mapped in GuitaRack stay with GuitaRack. Put StarLooper in GuitaRack's **output section**: plugins inside a preset are swapped out when you change preset.
 
-## Limits in 0.1
+## Limits in 0.2
 
 - Max 60 s per loop (at 48 kHz). Loop audio is not saved with the project yet.
 - One undo level per loop.

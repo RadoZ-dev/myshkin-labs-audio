@@ -256,14 +256,15 @@ void StarLooperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& 
     double hostBpm = 0.0, ppq = 0.0;
     bool playing = false;
 
-    // "First loop sets it": ignore the host's clock (GuitaRack always reports one, even when you're playing alone)
-    if (tempoSrc->load() < 0.5f)
+    // Follow the DAW, also through GuitaRack. But GuitaRack on its own follows us, and its clock, which
+    // is always running, isn't one to wait for. "First loop always sets it": ignore the DAW too.
+    if (tempoSrc->load() < 0.5f && rigClock != tempolink::ownClock)
     if (auto* ph = getPlayHead())
         if (const auto pos = ph->getPosition())
         {
             hostBpm = pos->getBpm().orFallback (0.0);
             ppq = pos->getPpqPosition().orFallback (0.0);
-            playing = pos->getIsPlaying() && pos->getPpqPosition().hasValue();
+            playing = pos->getIsPlaying() && pos->getPpqPosition().hasValue() && rigClock != tempolink::dawStopped;
         }
 
     std::optional<AudioBuffer<float>> side;
@@ -278,6 +279,23 @@ void StarLooperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& 
 
     for (int ch = getMainBusNumOutputChannels(); ch < buffer.getNumChannels(); ++ch)
         buffer.clear (ch, 0, buffer.getNumSamples());
+}
+
+int32_t StarLooperProcessor::queryIAudioProcessor (const Steinberg::TUID id, void** obj)
+{
+    if (tempolink::isInterfaceId (id))
+    {
+        *obj = static_cast<tempolink::ITempoLink*> (&link);
+        return Steinberg::kResultOk;
+    }
+
+    *obj = nullptr;
+    return Steinberg::kNoInterface;
+}
+
+Steinberg::tresult PLUGIN_API StarLooperProcessor::Link::queryInterface (const Steinberg::TUID id, void** obj)
+{
+    return owner.queryIAudioProcessor (id, obj);
 }
 
 void StarLooperProcessor::timerCallback()

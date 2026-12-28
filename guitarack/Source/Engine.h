@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "StepSequencer.h"
+#include "TempoLink.h"
 
 namespace rack
 {
@@ -33,12 +34,15 @@ struct MidiBus
     MidiBuffer scratch;
     const HeldNotes* upstream = nullptr;    // notes already sounding when a synth is switched on
     const float* mic = nullptr; // input 2, for plugins with a sidechain input
+    int rigClock = tempolink::ownClock;     // who sets the tempo, for StarLooper
+    double loopBpm = 0.0, loopBeat = 0.0;   // StarLooper's answer: its clock at the end of this block (0 = no loop)
     uint32 panic = 0;           // changes => synths let go of everything
 };
 
 struct Slot
 {
     std::unique_ptr<AudioPluginInstance> plugin;
+    tempolink::ITempoLink* tempoLink = nullptr; // StarLooper; part of the plugin
     PluginDescription desc;
     int uid = 0;                                // stays with the plugin when it is moved or saved
     std::atomic<bool> bypassed { false };
@@ -203,6 +207,7 @@ public:
     std::atomic<float> cpuLoad { 0.0f };            // set by the plugin wrapper
     std::atomic<int>   pathLatency { 0 };           // samples, current signal path
     std::atomic<bool>  tempoFromHost { false };     // true inside a DAW that reports a tempo
+    std::atomic<bool>  tempoFromLoop { false };     // no DAW, and StarLooper has a loop: we follow it
     bool runningAsPlugin = false;                   // set by the wrapper (false = standalone app)
 
     // ---- tempo -----------------------------------------------------------------------
@@ -284,6 +289,7 @@ private:
     std::unique_ptr<Preset> presetFromXml (const XmlElement&, StringArray& warnings);
     std::unique_ptr<Slot> createSlot (const PluginDescription&, String& error);
 
+    // DAW playing > StarLooper's loop > our own clock (BPM box, taps)
     void updateTempo (int64 blockStart, int offset, int numSamples);
     int  currentLatency (const Preset&) const;
 

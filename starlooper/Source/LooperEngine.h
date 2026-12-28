@@ -89,6 +89,10 @@ public:
     void process (AudioBuffer<float>& io, int numMainIn, const AudioBuffer<float>* sidechain,
                   const Settings&, double hostBpm, double hostPpq, bool hostPlaying);
 
+    // The loops' own clock, for GuitaRack to follow: position in quarter notes right after the last
+    // process() call. False while there's no loop. Audio thread.
+    bool getClock (double& bpmOut, double& beatOut) const;
+
     // UI / message thread: queue a button press (track -1 for global commands)
     void post (int track, Command);
 
@@ -142,6 +146,7 @@ private:
     void scheduleStart (int k, const Settings&, int64 t);
     void beginRecording (int k, const Settings&, int64 t);
     void stopRecording (int k, const Settings&, int64 t, bool thenStop);
+    static double guessBpm (double loopSeconds);
     void finalizeRecording (int k, const Settings&, int64 t);
     void beginOverdub (int k, int64 t, bool reverse);
     void finishUndoCopy (int k);

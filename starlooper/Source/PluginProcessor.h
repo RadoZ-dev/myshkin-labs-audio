@@ -2,11 +2,13 @@
 #include "PresetManager.h"
 #include "Brand.h"
 #include "ProgramList.h"
+#include "TempoLink.h"
 
 namespace looper
 {
 
 class StarLooperProcessor final : public AudioProcessor,
+                                  private VST3ClientExtensions,
                                   private Timer
 {
 public:
@@ -32,6 +34,8 @@ public:
     const String getProgramName (int i) override        { return programs.name (i); }
     void changeProgramName (int, const String&) override {}
 
+    VST3ClientExtensions* getVST3ClientExtensions() override        { return this; }
+
     void getStateInformation (MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
 
@@ -54,6 +58,25 @@ public:
     int  learning() const                       { return learnAction.load(); }
 
 private:
+    // GuitaRack follows the loops through this (see TempoLink.h). It lives as long as the plugin, so no counting.
+    struct Link final : public tempolink::ITempoLink
+    {
+        explicit Link (StarLooperProcessor& p) : owner (p) {}
+        Steinberg::tresult PLUGIN_API queryInterface (const Steinberg::TUID, void**) override;
+        Steinberg::uint32 PLUGIN_API addRef() override      { return 1; }
+        Steinberg::uint32 PLUGIN_API release() override     { return 1; }
+        void PLUGIN_API setRigClock (Steinberg::int32 c) override       { owner.rigClock = c; }
+        Steinberg::int32 PLUGIN_API getLoopClock (double* b, double* beat) override
+        {
+            return b != nullptr && beat != nullptr && owner.engine.getClock (*b, *beat) ? 1 : 0;
+        }
+        StarLooperProcessor& owner;
+    };
+
+    int32_t queryIAudioProcessor (const Steinberg::TUID, void**) override;
+    Link link { *this };
+    int rigClock = tempolink::notInARig;        // audio thread
+
     void timerCallback() override;
     void readSettings();
 

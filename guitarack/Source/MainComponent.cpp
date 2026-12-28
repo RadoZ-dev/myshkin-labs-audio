@@ -511,7 +511,7 @@ MainComponent::MainComponent (Engine& e)
     bpmSlider.setSliderStyle (Slider::LinearBar);
     bpmSlider.setRange (20.0, 300.0, 0.1);
     bpmSlider.setTextValueSuffix (" BPM");
-    bpmSlider.setTooltip ("Tempo for synced delays and modulation. Inside a DAW it follows the DAW.");
+    bpmSlider.setTooltip ("Tempo for synced delays and modulation. Inside a DAW it follows the DAW; otherwise StarLooper's first loop, when there is one.");
     bpmSlider.onValueChange = [this] { engine.requestedBpm = bpmSlider.getValue(); };
     addAndMakeVisible (bpmSlider);
 
@@ -816,9 +816,10 @@ void MainComponent::timerCallback()
     if (! bpmSlider.isMouseButtonDown())
         bpmSlider.setValue (std::round (engine.bpm.load() * 10.0) / 10.0, dontSendNotification);
 
-    bpmSlider.setEnabled (! fromHost);
-    tapBtn.setEnabled (! fromHost);
-    tempoLabel.setText (fromHost ? "Tempo from DAW" : "Tempo", dontSendNotification);
+    const bool fromLoop = ! fromHost && engine.tempoFromLoop.load();
+    bpmSlider.setEnabled (! fromHost && ! fromLoop);
+    tapBtn.setEnabled (! fromHost && ! fromLoop);
+    tempoLabel.setText (fromHost ? "Tempo from DAW" : fromLoop ? "Tempo from loop" : "Tempo", dontSendNotification);
 
     const double beatValue = engine.beatNow.load();
     beatStillTicks = beatValue != lastBeatValue ? 0 : beatStillTicks + 1;
