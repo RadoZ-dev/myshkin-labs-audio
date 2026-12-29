@@ -88,6 +88,123 @@ void Engine::postFromAudioThread (int track, Command c)
 }
 
 //==============================================================================
+void Engine::requestSnapshot()
+{
+    const int phase = snapPhase.load();
+
+    if (phase == snapRequested || phase == snapCopying)     // one that was given up on: it goes on when there's audio
+        return;
+
+    for (int k = 0; k < numTracks; ++k)
+    {
+        auto& l = snap.loops[(size_t) k];
+        l.length = l.copied = 0;
+        l.audio.setSize (2, hasLoop ((State) status[(size_t) k].state.load()) ? capacity : 0);
+    }
+
+    snapPhase.store (snapRequested, std::memory_order_release);
+}
+
+void Engine::releaseSnapshot()
+{
+    if (! snapshotReady())
+        return;
+
+    for (auto& l : snap.loops)
+        l.audio.setSize (2, 0);
+
+    snapPhase = snapIdle;
+}
+
+void Engine::cancelSnapshot()
+{
+    int expected = snapRequested;
+    snapPhase.compare_exchange_strong (expected, snapIdle);
+}
+
+void Engine::beginSnapshotOf (int k, const Settings& s)
+{
+    const auto& tr = tracks[(size_t) k];
+    auto& l = snap.loops[(size_t) k];
+
+    l.version = tr.version;
+    l.copied = 0;
+    l.length = hasLoop (tr.state) && tr.length <= l.audio.getNumSamples() ? tr.length : 0;
+    l.reverse = s.track[(size_t) k].reverse;
+}
+
+void Engine::continueSnapshot (const Settings& s, int blockSize)
+{
+    if (snapPhase.load (std::memory_order_acquire) < snapCopying)
+    {
+        int expected = snapRequested;
+
+        if (! snapPhase.compare_exchange_strong (expected, snapCopying))
+            return;
+
+        for (int k = 0; k < numTracks; ++k)
+            beginSnapshotOf (k, s);
+    }
+
+    if (snapPhase.load() != snapCopying)
+        return;
+
+    // three full loops take well under a second, at a few percent of the time a block has
+    int budget = jlimit (16384, 65536, blockSize * 512);
+    bool complete = true;
+
+    for (int k = 0; k < numTracks; ++k)
+    {
+        const auto& tr = tracks[(size_t) k];
+        auto& l = snap.loops[(size_t) k];
+
+        if (l.version != tr.version)
+            beginSnapshotOf (k, s);         // the loop was replaced while we were copying it
+
+        const int n = jmin (budget, l.length - l.copied);
+
+        if (n > 0)
+        {
+            for (int ch = 0; ch < 2; ++ch)
+                l.audio.copyFrom (ch, l.copied, tr.buf, ch, l.copied, n);
+
+            l.copied += n;
+            budget -= n;
+        }
+
+        complete = complete && l.copied >= l.length;
+    }
+
+    if (! complete)
+        return;
+
+    // Where each file begins, as with ALL START: the longest loop from its top, the others in their place.
+    // Loops that have no place among the others (no sync, one-shots, one at a time) begin at their own top.
+    int lead = -1;
+
+    if (s.sync && s.playMode == modeParallel)
+        for (int k = 0; k < numTracks; ++k)
+            if (snap.loops[(size_t) k].length > 0 && ! s.track[(size_t) k].oneShot
+                 && (lead < 0 || snap.loops[(size_t) k].length > snap.loops[(size_t) lead].length))
+                lead = k;
+
+    const int64 ref = lead >= 0 ? downbeat (lead, s) : 0;
+
+    for (int k = 0; k < numTracks; ++k)
+    {
+        auto& l = snap.loops[(size_t) k];
+        const int64 rel = ref - tracks[(size_t) k].origin;
+        l.start = lead >= 0 && l.length > 0 && ! s.track[(size_t) k].oneShot
+                    ? (int) (rel - floorDiv (rel, l.length) * l.length) : 0;
+    }
+
+    snap.bpm = hostBpm > 0.0 ? hostBpm : loopBpm;
+    snap.sampleRate = sr;
+    snap.seamFade = seamFade;
+    snapPhase.store (snapReady, std::memory_order_release);
+}
+
+//==============================================================================
 double Engine::barSamples (const Settings&) const
 {
     const double b = hostBpm > 0.0 ? hostBpm : loopBpm;
@@ -474,6 +591,7 @@ void Engine::finalizeRecording (int k, const Settings& s, int64 tEnd)
     auto& tr = tracks[(size_t) k];
     const auto& ts = s.track[(size_t) k];
 
+    ++tr.version;
     tr.length = (int) jlimit ((int64) 1, (int64) capacity, tEnd - tr.recStart);
     tr.origin = tr.recStart;
     tr.recTarget = -1;
@@ -614,6 +732,7 @@ void Engine::undo (int k)
 
     finishUndoCopy (k);
     std::swap (tr.buf, tr.undo);
+    ++tr.version;
     tr.undoValid = false;
     tr.redoValid = true;
 }
@@ -626,6 +745,7 @@ void Engine::redo (int k)
         return;
 
     std::swap (tr.buf, tr.undo);
+    ++tr.version;
     tr.redoValid = false;
     tr.undoValid = true;
 }
@@ -634,6 +754,7 @@ void Engine::clearTrack (int k)
 {
     auto& tr = tracks[(size_t) k];
     tr.state = State::empty;
+    ++tr.version;
     tr.length = 0;
     tr.actionAt = tr.recTarget = -1;
     tr.undoValid = tr.redoValid = tr.copying = false;
@@ -910,6 +1031,8 @@ void Engine::process (AudioBuffer<float>& io, int numMainIn, const AudioBuffer<f
     for (int offset = 0; offset < total; offset += maxChunk)
         processChunk (io, offset, jmin (maxChunk, total - offset), numMainIn, side, s);
 
+    continueSnapshot (s, total);
+
     // ---- status for the UI ------------------------------------------------------------
     for (int k = 0; k < numTracks; ++k)
     {
@@ -1081,8 +1204,7 @@ void Engine::processChunk (AudioBuffer<float>& io, int offset, int n, int numMai
 
             const int pos = (int) (rel - pass * L);
             const int idx = ts.reverse ? L - 1 - pos : pos;
-            const float seam = jmin (1.0f, (float) jmin (pos, L - 1 - pos) / (float) seamFade + 0.02f);
-            const float g = tr.gain * seam;
+            const float g = tr.gain * seamGain (pos, L, seamFade);
 
             const float l = tr.buf.getSample (0, idx), r = tr.buf.getSample (1, idx);
             outL[i] += l * g * gL;

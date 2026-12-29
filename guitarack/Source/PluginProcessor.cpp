@@ -60,6 +60,8 @@ const String GuitaRackProcessor::getProgramName (int index)
 
 void GuitaRackProcessor::timerCallback()
 {
+    engine.recorder.service (engine.getSampleRate());       // also while the window is closed
+
     const int now = getCurrentProgram();
 
     if (now != reportedProgram)

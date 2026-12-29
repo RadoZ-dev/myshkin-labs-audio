@@ -1,5 +1,6 @@
 #pragma once
 #include "PresetManager.h"
+#include "LoopExport.h"
 #include "Brand.h"
 #include "ProgramList.h"
 #include "SwitchLearn.h"
@@ -43,6 +44,9 @@ public:
     SharedResourcePointer<brand::LookAndFeel> lookAndFeel;
     AudioProcessorValueTreeState params;
     Engine engine;
+    LoopExporter exporter { engine };               // after the engine: it stops first
+    File exportFolder() const;                      // saved with the project
+    void setExportFolder (const File&);
     PresetManager presets;
     std::atomic<uint32> presetChanged { 0 };
     mysh::ProgramList programs;                     // Program Change n = preset n + 1

@@ -97,6 +97,17 @@ In a DAW, set the track's input to the pair **1/2**. With only input 1 selected,
 
 MIDI map: *Mic in the output on/off*, *Mic volume (pedal)*.
 
+## Recording (0.8)
+
+**Record** saves everything you hear, StarLooper's loops and the effects included, to one WAV file until you press it again. The microphone is on it if you hear it: through a loop, a plugin or **Mic out**. The button shows how long it's been going, the line at the bottom where the file is.
+
+- Files go to `Music\Myshkin Labs\Recordings`, named by date and time. **Session** > *Open the recordings folder* takes you there.
+- **Footswitch:** **Session** > *MIDI learn: start / stop recording*, then press the switch. Latching and momentary switches both work.
+- It records after the **Master** volume. In a DAW that's what GuitaRack sends to the track.
+- Stereo, 24 bit, at the sample rate you play at: about 1 GB an hour at 48 kHz. It goes on when you close the plugin's window, and stops by itself when the disk is almost full or the sample rate changes.
+- If the computer crashes, everything but the last seconds is in the file.
+- For the loops as separate files, use **EXPORT LOOPS** in StarLooper.
+
 ## Step sequencers (0.4)
 
 **Sequencers** opens a panel under the chains. Every preset has its own sequencers, as many as you like.

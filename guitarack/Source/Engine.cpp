@@ -471,12 +471,13 @@ String MidiMapping::describe() const
         case seqRestart:    t = "Restart the sequencers"; break;
         case micOnOff:      t = "Mic in the output on/off"; break;
         case micVolume:     t = "Mic volume"; break;
+        case record:        t = "Recording start / stop"; break;
         case slotLevel:     t = Engine::sectionName (section) + " slot " + String (index + 1) + " synth volume"; break;
         default:            t = "?"; break;
     }
 
     return "CC " + String (cc) + "   ->   " + t
-         + (isSwitch() ? (followValue ? "   (value: 0 = off)" : "   (every message)") : String());
+         + (isSwitch() && target != record ? (followValue ? "   (value: 0 = off)" : "   (every message)") : String());
 }
 
 //==============================================================================
@@ -1360,6 +1361,10 @@ void Engine::applyMapping (const MidiMapping& m, int value)
             micToOutput = m.followValue ? value > 0 : ! micToOutput.load();
             break;
 
+        case MidiMapping::record:
+            recorder.footswitch (value > 0, audioTimeSec);
+            break;
+
         case MidiMapping::micVolume:
             micGainDb = value == 0 ? -60.0f : jmax (-60.0f, Decibels::gainToDecibels (norm * norm * 2.0f));
             break;
@@ -1397,6 +1402,9 @@ void Engine::prepare (double sr, int maxBlock)
     prepared = false;
 
     sampleRate = sr > 0.0 ? sr : 48000.0;
+
+    if (recorder.isRecording() && recorder.getSampleRate() != sampleRate)
+        recorder.stop ("Stopped recording: the sample rate has changed.");      // one file can't hold both
     blockSize  = jmax (16, maxBlock);
 
     mainBuf.setSize (2, blockSize);
@@ -1435,6 +1443,7 @@ void Engine::process (AudioBuffer<float>& io, int numIn, int numOut, MidiBuffer&
     if (! tl.isLocked() || ! prepared.load() || presets.empty())
     {
         io.clear();
+        recorder.write (io, numOut);
         return;
     }
 
@@ -1498,6 +1507,8 @@ void Engine::process (AudioBuffer<float>& io, int numIn, int numOut, MidiBuffer&
 
     for (int ch = 2; ch < io.getNumChannels(); ++ch)
         io.clear (ch, 0, numSamples);
+
+    recorder.write (io, numOut);
 }
 
 void Engine::updateTempo (int64 blockStart, int offset, int n)

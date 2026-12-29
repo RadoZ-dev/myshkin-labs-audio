@@ -5,7 +5,7 @@ set(TEST_DEFS JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_DISPLAY_SPLASH_SCREEN=0)
 
 # GuitaRack engine: routing, presets, MIDI learn, tempo, MIDI pass-through, StarLooper hosted inside
 juce_add_console_app(RackTest VERSION 1.0.0)
-target_sources(RackTest PRIVATE guitarack/rack_test.cpp ${ROOT}/guitarack/Source/Engine.cpp ${ROOT}/guitarack/Source/StepSequencer.cpp ${ROOT}/guitarack/Source/SequencerPanel.cpp ${ROOT}/guitarack/Source/MainComponent.cpp)
+target_sources(RackTest PRIVATE guitarack/rack_test.cpp ${ROOT}/guitarack/Source/Engine.cpp ${ROOT}/guitarack/Source/SessionRecorder.cpp ${ROOT}/guitarack/Source/StepSequencer.cpp ${ROOT}/guitarack/Source/SequencerPanel.cpp ${ROOT}/guitarack/Source/MainComponent.cpp)
 target_include_directories(RackTest PRIVATE ${ROOT}/guitarack/Source ${ROOT}/shared/tempolink)
 target_compile_definitions(RackTest PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1 ${TEST_DEFS} JUCE_PLUGINHOST_VST3=1
     STARLOOPER_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:StarLooper_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>"
@@ -38,7 +38,7 @@ add_test(NAME every-plugin-in-a-daw COMMAND DawTest ${DAW_PATHS})
 
 # StarLooper: engine (lengths, overdub, undo, reverse, serial/chain, quantize) + plugin (footswitches, presets, hold to clear)
 juce_add_console_app(LooperTest VERSION 1.0.0)
-target_sources(LooperTest PRIVATE starlooper/looper_test.cpp ${ROOT}/starlooper/Source/LooperEngine.cpp
+target_sources(LooperTest PRIVATE starlooper/looper_test.cpp ${ROOT}/starlooper/Source/LooperEngine.cpp ${ROOT}/starlooper/Source/LoopExport.cpp
     ${ROOT}/starlooper/Source/PresetManager.cpp ${ROOT}/starlooper/Source/PluginProcessor.cpp ${ROOT}/starlooper/Source/PluginEditor.cpp)
 target_include_directories(LooperTest PRIVATE ${ROOT}/starlooper/Source ${ROOT}/shared/tempolink)
 target_compile_definitions(LooperTest PRIVATE ${TEST_DEFS})

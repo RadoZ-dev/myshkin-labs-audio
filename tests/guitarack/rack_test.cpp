@@ -440,6 +440,38 @@ int main()
             auto img = ui.createComponentSnapshot (ui.getLocalBounds(), true, 1.0f); ui.setLookAndFeel (nullptr);
             const auto f = File::getSpecialLocation (File::tempDirectory).getChildFile ("guitarack-loop.png"); f.deleteFile(); FileOutputStream os (f); PNGImageFormat().writeImageToStream (img, os);
         }
+        // ---- the recorder: exactly what you hear, StarLooper's loop included ----
+        {
+            auto& rec = g.recorder; rec.folder = File::getSpecialLocation (File::tempDirectory).getChildFile ("guitarack-rec-test"); rec.folder.deleteRecursively();
+            std::vector<float> heard; auto play = [&] (int blocks) { for (int i = 0; i < blocks; ++i) { run (1); for (int k = 0; k < 256; ++k) heard.push_back (b.getSample (0, k)); if (i % 400 == 399) Thread::sleep (20); } };
+            auto load = [] (const File& f, AudioBuffer<float>& into) { AudioFormatManager fm; fm.registerBasicFormats(); std::unique_ptr<AudioFormatReader> r (fm.createReaderFor (f)); if (r == nullptr) return false; into.setSize (2, (int) r->lengthInSamples); r->read (&into, 0, into.getNumSamples(), 0, true, true); return r->numChannels == 2 && r->bitsPerSample == 24 && r->sampleRate == 48000.0; };
+            AudioBuffer<float> x;
+            CHECK (rec.start (48000.0) && rec.isRecording()); play (3000); CHECK (std::abs (rec.seconds() - 16.0) < 0.01);
+            CHECK (load (rec.getFile(), x) && x.getNumSamples() > 4 * 48000);               // as after a crash: already playable
+            {
+                SharedResourcePointer<brand::LookAndFeel> look; MainComponent ui (g); ui.setLookAndFeel (&look.get()); ui.setSize (1240, 600); ui.timerCallback(); CHECK (ui.recBtn.getButtonText() == "REC 0:16");
+                for (int w : { 1240, 1140 }) { ui.setSize (w, 600); auto img = ui.createComponentSnapshot (ui.getLocalBounds(), true, 1.0f);
+                    const auto f = File::getSpecialLocation (File::tempDirectory).getChildFile ("guitarack-rec-" + String (w) + ".png"); f.deleteFile(); FileOutputStream os (f); PNGImageFormat().writeImageToStream (img, os); }
+                ui.recBtn.onClick(); CHECK (! rec.isRecording()); ui.timerCallback(); CHECK (ui.status.getText().startsWith ("Saved ") && ui.status.getText().endsWith ("(0:16)")); ui.setLookAndFeel (nullptr);
+            }
+            CHECK (load (rec.getFile(), x) && x.getNumSamples() == (int) heard.size());
+            float worst = 0, loud = 0; for (int i = 0; i < x.getNumSamples(); ++i) { worst = jmax (worst, std::abs (x.getSample (0, i) - heard[(size_t) i])); loud = jmax (loud, std::abs (heard[(size_t) i])); }
+            CHECK (worst < 1e-6f && loud > 0.5f);                                           // guitar 0.3 + loop 0.3
+            // footswitches: latching (127, then 0 with the next press) and momentary (127 press, 0 release)
+            MidiMapping map; map.target = MidiMapping::record; map.cc = 70; g.mappings.push_back (map);
+            auto cc = [&] (int v, int blocks) { m.addEvent (MidiMessage::controllerEvent (1, 70, v), 0); run (1); m.clear(); rec.service (48000.0); run (blocks); return rec.isRecording(); };
+            CHECK (cc (127, 400)); CHECK (! cc (0, 400)); CHECK (cc (127, 400)); CHECK (! cc (0, 400));
+            rec.start (48000.0); run (400); CHECK (cc (127, 400)); CHECK (! cc (0, 400));     // started with the mouse, stopped with a latching switch
+            rec.start (48000.0); run (400); cc (127, 20); CHECK (! cc (0, 400));              // ...and with a momentary one, not seen before
+            CHECK (cc (127, 20)); CHECK (cc (0, 400)); CHECK (! cc (127, 20)); CHECK (! cc (0, 400)); CHECK (cc (127, 20)); CHECK (cc (0, 400));
+            g.prepare (48000.0, 256); CHECK (rec.isRecording()); g.prepare (44100.0, 256); CHECK (! rec.isRecording() && rec.message().contains ("sample rate") && rec.message().contains ("Saved"));
+            g.prepare (48000.0, 256); g.mappings.clear();
+            rec.folder.getChildFile ("file").create(); const auto good = rec.folder; rec.folder = good.getChildFile ("file").getChildFile ("x"); CHECK (! rec.start (48000.0) && rec.message().startsWith ("Can't record")); rec.folder = good;
+            CHECK (rec.folder.getNumberOfChildFiles (File::findFiles, "*.wav") == 7); rec.folder.deleteRecursively();
+            std::cout << "recorder: file = output, footswitches, sample rate change checked\n";
+            clear(); press(); run (450); press(); run (2);       // the 44.1 kHz detour emptied the looper: a fresh loop for what follows
+        }
+
         sl->bypassed = true; const double before = g.beatNow.load(); run (100); CHECK (! g.tempoFromLoop.load() && std::abs (g.beatNow.load() - before - 100 * 256 / 28800.0) < 1e-6); sl->bypassed = false; run (3);
         clear(); CHECK (! g.tempoFromLoop.load() && std::abs (g.bpm.load() - 100.0) < 1e-6);    // cleared: tempo stays...
         g.requestedBpm = 90.0; run (2); CHECK (std::abs (g.bpm.load() - 90.0) < 1e-9);          // ...and is ours again

@@ -48,6 +48,8 @@ private:
     void timerCallback() override;
     void refreshPresets();
     void savePresetAs();
+    void showExportMenu();
+    void updateExportButton();
 
     using ComboAtt  = AudioProcessorValueTreeState::ComboBoxAttachment;
     using ButtonAtt = AudioProcessorValueTreeState::ButtonAttachment;
@@ -62,6 +64,10 @@ private:
     Slider fade, threshold, loopsLevel;
     Label fadeLabel, thresholdLabel, levelLabel, tempoLabel, modeLabel, switchLabel;
     FootButton allButton { "ALL START / STOP", *this, StarLooperProcessor::actAll };
+
+    TextButton exportButton { "EXPORT LOOPS" };
+    std::unique_ptr<FileChooser> chooser;
+    uint32 lastExport = 0, exportedAt = 0;
 
     std::vector<std::unique_ptr<ComboAtt>> comboAtts;
     std::vector<std::unique_ptr<ButtonAtt>> buttonAtts;
