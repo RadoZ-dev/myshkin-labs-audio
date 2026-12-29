@@ -160,6 +160,10 @@ private:
     void allStartStop (const Settings&, int64 t);
     void onLoopWrap (int k, const Settings&, int64 t);
 
+    double gridUnit (const Settings&) const;
+    int64 downbeat (int k, const Settings&) const;
+    bool  onGrid (int k, const Settings&) const;
+    void  moveLoops (int lead, const Settings&, int64 t);
     int64 quantize (int64 t, const Settings&, bool trackQuantize) const;
     bool  anyRunning() const;
     int   nextNonEmpty (int after) const;

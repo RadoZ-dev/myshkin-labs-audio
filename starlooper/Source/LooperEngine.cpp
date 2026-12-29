@@ -117,6 +117,59 @@ int Engine::nextNonEmpty (int after) const
     return -1;
 }
 
+// Samples between two grid lines: a bar, or the first loop if that's shorter. 0 = no grid.
+double Engine::gridUnit (const Settings& s) const
+{
+    const double unit = barSamples (s);
+
+    if (hostBpm <= 0.0 && masterLen > 0)        // a first loop shorter than a bar: it is the grid
+        return unit > 0.0 ? jmin (unit, (double) masterLen) : (double) masterLen;
+
+    return unit;
+}
+
+// Where loop k begins, musically: the grid line it was recorded on, even if REC was pressed a little late.
+int64 Engine::downbeat (int k, const Settings& s) const
+{
+    const auto& tr = tracks[(size_t) k];
+    const double unit = gridUnit (s);
+
+    if (! s.sync || unit <= 0.0 || ! gridValid)
+        return tr.origin;
+
+    return onGrid (k, s) ? (int64) std::llround ((double) gridOrigin + std::round ((double) (tr.origin - gridOrigin) / unit) * unit)
+                         : tr.origin;
+}
+
+bool Engine::onGrid (int k, const Settings& s) const
+{
+    const double unit = gridUnit (s), bars = (double) (tracks[(size_t) k].origin - gridOrigin) / unit;
+    return std::abs (bars - std::round (bars)) * unit <= 0.085 * sr;
+}
+
+// Nothing is playing, and loop `lead` is to start from its top at t. All loops move along with it, the
+// stopped ones too: that's what keeps them in place with each other whenever they come back.
+void Engine::moveLoops (int lead, const Settings& s, int64 t)
+{
+    const int64 delta = t - downbeat (lead, s);
+
+    for (auto& tr : tracks)
+        if (hasLoop (tr.state))
+            tr.origin += delta;
+
+    if (hostGrid)
+        return;                                 // the bars are the DAW's
+
+    // the bars move along; count them from the one we're in
+    const double unit = barSamples (s);
+    gridOrigin += delta;
+
+    if (unit > 0.0)
+        gridOrigin = jmin (t, (int64) std::llround ((double) gridOrigin + std::floor ((double) (t - gridOrigin) / unit + 0.001) * unit));
+
+    gridValid = true;
+}
+
 int64 Engine::quantize (int64 t, const Settings& s, bool trackQuantize) const
 {
     if (! s.sync || ! trackQuantize)
@@ -125,10 +178,7 @@ int64 Engine::quantize (int64 t, const Settings& s, bool trackQuantize) const
     if (! (hostGrid || (gridValid && anyRunning())))
         return t;                               // nothing running: start right now
 
-    double unit = barSamples (s);
-
-    if (hostBpm <= 0.0 && masterLen > 0)        // a first loop shorter than a bar: it is the grid
-        unit = unit > 0.0 ? jmin (unit, (double) masterLen) : (double) masterLen;
+    const double unit = gridUnit (s);
 
     if (unit <= 0.0)
         return t;
@@ -202,7 +252,26 @@ void Engine::handleRecPlay (int k, const Settings& s, int64 t)
             break;
 
         case State::playing:
-            if (ts.oneShot)
+            if (tr.stopWhenSilent || tr.stopAtLoopEnd)
+            {
+                tr.stopWhenSilent = tr.stopAtLoopEnd = false;       // on its way out: stay after all
+                tr.gainTarget = 1.0f;
+                tr.gainStep = 1.0f / (float) (0.02 * sr);
+
+                if (s.playMode != modeParallel)     // one at a time: the loop that was to follow stays out
+                {
+                    for (auto& other : tracks)
+                        if (other.state == State::waiting)
+                        {
+                            other.state = State::stopped;
+                            other.actionAt = -1;
+                        }
+
+                    if (s.playMode == modeChain)
+                        chainIndex = k;
+                }
+            }
+            else if (ts.oneShot)
             {
                 tr.origin = t;              // one-shot: press again = play again from the top
                 tr.lastPass = 0;
@@ -637,12 +706,16 @@ void Engine::scheduleStart (int k, const Settings& s, int64 t)
     if (! (anyRunning() || hostGrid))
     {
         // nothing running: start now, from the top, and restart the grid here
-        startPlayback (k, s, t, true);
-
-        if (! hostGrid)
+        if (ts.oneShot)             // it has no place of its own
         {
+            startPlayback (k, s, t, true);
             gridOrigin = t;
             gridValid = true;
+        }
+        else
+        {
+            moveLoops (k, s, t);
+            startPlayback (k, s, t, false);
         }
 
         return;
@@ -650,15 +723,22 @@ void Engine::scheduleStart (int k, const Settings& s, int64 t)
 
     const int64 at = quantize (t, s, ts.quantize);
 
+    // Only a DAW is running, and its bars aren't where they were when we recorded: begin on its next bar
+    if (! anyRunning() && s.sync && ! ts.oneShot && gridUnit (s) > 0.0 && ! onGrid (k, s))
+        moveLoops (k, s, quantize (t, s, true));
+
+    // Quantize decides when it comes in, Loop sync where: in its place among the others
+    const bool inPlace = s.sync || ts.quantize;
+
     if (at <= t)
     {
-        startPlayback (k, s, t, ! ts.quantize);
+        startPlayback (k, s, t, ! inPlace);
     }
     else
     {
         tr.state = State::waiting;
         tr.actionAt = at;
-        tr.alignToGrid = ts.quantize;
+        tr.alignToGrid = inPlace;
     }
 }
 
@@ -699,9 +779,40 @@ void Engine::allStartStop (const Settings& s, int64 t)
 
     if (s.playMode == modeParallel)
     {
+        // Together, each in its place. The longest loop starts from its top.
+        int lead = -1;
+
         for (int k = 0; k < numTracks; ++k)
-            if (tracks[(size_t) k].state == State::stopped)
-                startPlayback (k, s, t, true);
+            if (tracks[(size_t) k].state == State::stopped && ! s.track[(size_t) k].oneShot
+                 && (lead < 0 || tracks[(size_t) k].length > tracks[(size_t) lead].length))
+                lead = k;
+
+        const int64 at = quantize (t, s, true);         // in a DAW: on its next bar
+
+        if (lead >= 0)
+            moveLoops (lead, s, at);
+
+        for (int k = 0; k < numTracks; ++k)
+        {
+            auto& tr = tracks[(size_t) k];
+
+            if (tr.state != State::stopped)
+                continue;
+
+            if (at > t)
+            {
+                tr.state = State::waiting;
+                tr.actionAt = at;
+                tr.alignToGrid = s.sync;
+            }
+            else
+            {
+                startPlayback (k, s, t, ! s.sync);
+            }
+        }
+
+        if (lead >= 0)
+            return;
     }
     else
     {

@@ -10,7 +10,7 @@ using namespace juce;
 using namespace looper;
 
 static int failures = 0;
-#define CHECK(cond, msg) do { if (cond) std::cout << "  ok   " << msg << "\n"; else { std::cout << "  FAIL " << msg << "  (" #cond ")\n"; ++failures; } } while (0)
+#define CHECK(cond, msg) do { if (cond) std::cout << "  ok   " << (msg) << "\n"; else { std::cout << "  FAIL " << (msg) << "  (" #cond ")\n"; ++failures; } } while (0)
 
 constexpr double SR = 48000.0;
 constexpr int BS = 256;
@@ -192,6 +192,88 @@ int main()
         CHECK (r.e.getState (1) == State::playing && r.e.getState (0) == State::stopped, "then hands over to loop 2");
         r.run (L1);
         CHECK (r.e.getState (0) == State::playing && r.e.getState (1) == State::stopped, "and back to loop 1");
+    }
+
+    std::cout << "Stop a loop, play it again: in place\n";
+    {
+        // loop 1: 2 s. Loop 2: twice as long, pressed 50 ms late in the middle of loop 1. Loop 3: as long as loop 1.
+        auto build = [&] (Rig& r)
+        {
+            r.in = sig;
+            r.press (0, cmdRecPlay); r.run (BS * 750);  r.press (0, cmdRecPlay); r.run (BS * 384);
+            r.press (1, cmdRecPlay); r.run (BS * 1480); r.press (1, cmdRecPlay); r.run (BS * 200);
+            r.press (2, cmdRecPlay); r.run (BS * 900);  r.press (2, cmdRecPlay); r.run (BS * 1200);
+        };
+        auto mod = [] (int64 a, int64 m) { return ((a % m) + m) % m; };
+        // where loops 2 and 3 are, compared with loop 1
+        auto place = [&] (Rig& r, int k) { return mod (r.T (k).origin - r.T (0).origin, r.e.getLength (0)); };
+        auto allPlay = [&] (Rig& r) { bool ok = true; for (int k = 0; k < 3; ++k) ok &= r.e.getState (k) == State::playing; return ok; };
+        const int wait = BS * 1700;
+
+        Rig ref; build (ref); const auto p1 = place (ref, 1), p2 = place (ref, 2);
+        CHECK (allPlay (ref) && ref.e.getLength (1) % ref.e.getLength (0) == 0, "three loops");
+        auto same = [&] (Rig& r) { return allPlay (r) && place (r, 1) == p1 && place (r, 2) == p2; };
+
+        for (int k = 0; k < 3; ++k)
+            for (bool quant : { true, false })
+            {
+                Rig r; build (r); r.s.track[(size_t) k].quantize = quant;
+                r.press (k, cmdStop); r.run (BS * 333); r.press (k, cmdRecPlay); r.run (wait);
+                CHECK (same (r), "loop " + std::to_string (k + 1) + " stopped and played, others running" + (quant ? "" : ", its Quantize off"));
+            }
+        for (int first = 0; first < 3; ++first)
+        {
+            Rig r; build (r);
+            for (int k = 0; k < 3; ++k) { r.press (k, cmdStop); r.run (BS * 77); }
+            r.run (BS * 500);
+            for (int i = 0; i < 3; ++i) { r.press ((first + i) % 3, cmdRecPlay); r.run (BS * 411); }
+            r.run (wait);
+            CHECK (same (r), "all stopped one by one, played one by one, loop " + std::to_string (first + 1) + " first");
+        }
+        {
+            Rig r; build (r); r.press (-1, cmdAllStartStop); r.run (BS * 555); r.press (-1, cmdAllStartStop); r.run (wait);
+            CHECK (same (r), "ALL STOP, ALL START");
+            r.press (1, cmdStop); r.run (BS * 100); r.press (1, cmdRecPlay); r.run (wait);
+            CHECK (same (r), "...then one loop stopped and played");
+        }
+        {
+            // a DAW at 120: loops recorded on its bars; then its playhead jumps while everything is stopped
+            auto daw = [&] (Rig& r) { r.in = sig; r.hostBpm = 120; r.playing = true;
+                r.press (0, cmdRecPlay); r.run (BS * 700); r.press (0, cmdRecPlay); r.run (BS * 600); r.press (1, cmdRecPlay); r.run (BS * 800); r.press (1, cmdRecPlay); r.run (BS * 800); };
+            auto offBar = [&] (Rig& r) { const double b = r.ppq - (double) (r.e.getNow() - r.T (0).origin) / 24000.0; return std::abs (b - 4 * std::round (b / 4)); };
+            Rig a; daw (a); const auto L = a.e.getLength (0); const auto rel = mod (a.T (1).origin - a.T (0).origin, L);
+            CHECK (offBar (a) < 0.01, "DAW: recorded on its bars");
+            for (bool all : { true, false })
+            {
+                Rig r; daw (r);
+                if (all) r.press (-1, cmdAllStartStop); else { r.press (0, cmdStop); r.press (1, cmdStop); }
+                r.run (BS * 40); r.ppq += 1.37; r.run (BS * 90);
+                if (all) r.press (-1, cmdAllStartStop); else { r.press (1, cmdRecPlay); r.run (BS * 700); r.press (0, cmdRecPlay); }
+                r.run (BS * 900);
+                CHECK (r.e.getState (0) == State::playing && r.e.getState (1) == State::playing && offBar (r) < 0.01 && std::abs (mod (r.T (1).origin - r.T (0).origin + 100, L) - mod (rel + 100, L)) <= 2,
+                       all ? "DAW moved, ALL START: on its bars, in place" : "DAW moved, one by one: on its bars, in place");
+            }
+        }
+        {
+            // Quantize off: comes back at once, not at the next bar
+            Rig r; build (r); r.s.track[1].quantize = false; r.press (1, cmdStop); r.run (BS * 100); r.press (1, cmdRecPlay); r.run (BS);
+            CHECK (r.e.getState (1) == State::playing, "Quantize off: back at once");
+            // Loop sync off as well: from the top
+            r.s.sync = false; r.press (1, cmdStop); r.run (BS * 100); const auto t = r.e.getNow(); r.press (1, cmdRecPlay); r.run (BS);
+            CHECK (r.T (1).origin == t, "Loop sync off too: from the top");
+        }
+        {
+            Rig r; build (r); r.s.playMode = modeSerial; r.press (1, cmdStop); r.press (2, cmdStop); r.run (BS * 50);
+            r.press (1, cmdRecPlay); r.run (BS); const bool waits = r.e.getState (1) == State::waiting;
+            r.press (0, cmdRecPlay); r.run (wait);
+            CHECK (waits && r.e.getState (0) == State::playing && r.e.getState (1) == State::stopped, "Serial: changing your mind before the switch keeps one loop playing");
+        }
+        for (int mode : { (int) stopFadeOut, (int) stopLoopEnd })
+        {
+            Rig r; build (r); r.s.track[1].stopMode = mode;
+            r.press (1, cmdStop); r.run (BS * 50); r.press (1, cmdRecPlay); r.run (wait * 2);
+            CHECK (same (r) && r.T (1).gain == 1.0f, mode == stopFadeOut ? "PLAY during the fade-out: keeps playing" : "PLAY while waiting to stop at the loop end: keeps playing");
+        }
     }
 
     std::cout << "The loop's clock, for GuitaRack\n";

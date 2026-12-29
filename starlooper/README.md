@@ -24,13 +24,13 @@ Results: `build\starlooper\StarLooper_artefacts\Release\Standalone\StarLooper.ex
 
 | Control | What it does |
 |---|---|
-| REC / PLAY / DUB | Empty: record (press again to close the loop). Playing: overdub. Stopped: play. |
+| REC / PLAY / DUB | Empty: record (press again to close the loop). Playing: overdub. Stopped: play. Fading out, or waiting to stop at the loop end: keep playing. |
 | STOP | Stop (immediately / at loop end / fade out — **Stop** setting). Press twice to stop now. |
 | UNDO / REDO | Undo the last overdub. Press again to redo. |
 | CLEAR | Erase the loop. |
 | Reverse | Play backwards. Overdubs follow the direction you hear. |
 | One-shot | Play once and stop. REC/PLAY plays it again from the top. |
-| Quantize | Start/stop/record on the bar while other loops run. |
+| Quantize | Start and record on the bar while other loops run. Off: at once. Either way a loop comes back in its place among the others, as long as **Loop sync** is on. |
 | Level, Pan | Level 0–2, pan L/R. Double-click to reset. |
 | Input | In 1, In 2, In 1+2, Stereo, Sidechain |
 | Length | Auto (whole multiples of loop 1), Free, or 1/2/4/8/16 bars (stops recording by itself) |
@@ -58,6 +58,8 @@ While the DAW's transport is stopped, its tempo still counts, but recording star
 The tempo is worked out from the length of the first loop: 1, 2 or 4 beats, or 1–16 bars (doubling each time) of 4/4, whichever lands between 70 and 140 BPM. A loop of 3 or 6 bars, or one in 3/4, therefore gets the wrong tempo. It isn't found by listening for beats, so close the loop on the beat. With **Length** set to a number of bars, that number is used instead.
 
 **Sync:** the first loop sets the tempo (see above). In Ableton, the DAW tempo and bar lines are used while the transport runs. **Dry through:** passes your live signal through (turn it off if you already hear the dry signal elsewhere). **Auto rec:** an armed loop starts recording when you start playing (threshold in dB).
+
+**Stopping and starting again:** with **Loop sync** on, loops keep the place they were recorded in. Play one while others run and it joins wherever the music is, so a long loop can come in halfway through. When everything is stopped, the loop you start plays from its top and the others follow it when they come back. ALL START plays them together, with the longest from its top; in a running DAW it waits for the next bar. In Serial and Chain mode a loop always starts from its top.
 
 ## Presets
 
