@@ -57,7 +57,7 @@ While the DAW's transport is stopped, its tempo still counts, but recording star
 
 The tempo is worked out from the length of the first loop: 1, 2 or 4 beats, or 1–16 bars (doubling each time) of 4/4, whichever lands between 70 and 140 BPM. A loop of 3 or 6 bars, or one in 3/4, therefore gets the wrong tempo. It isn't found by listening for beats, so close the loop on the beat. With **Length** set to a number of bars, that number is used instead.
 
-**Sync:** the first loop sets the tempo (see above). In Ableton, the DAW tempo and bar lines are used while the transport runs. **Dry through:** passes your live signal through (turn it off if you already hear the dry signal elsewhere). **Auto rec:** an armed loop starts recording when you start playing (threshold in dB).
+**Sync:** the first loop sets the tempo (see above). In Ableton, the DAW tempo and bar lines are used while the transport runs. **Dry through:** passes your live signal through (turn it off if you already hear the dry signal elsewhere). With an FX loop in GuitaRack it's always off: the effects are for the loops only. **Auto rec:** an armed loop starts recording when you start playing (threshold in dB).
 
 **Stopping and starting again:** with **Loop sync** on, loops keep the place they were recorded in. Play one while others run and it joins wherever the music is, so a long loop can come in halfway through. When everything is stopped, the loop you start plays from its top and the others follow it when they come back. ALL START plays them together, with the longest from its top; in a running DAW it waits for the next bar. In Serial and Chain mode a loop always starts from its top.
 

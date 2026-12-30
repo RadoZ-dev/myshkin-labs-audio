@@ -20,6 +20,7 @@ struct Settings
     float cross = 0.0f;             // each pass moves to the other side
     float dry = 1.0f, wet = 0.9f;
     bool  on = true, record = true, hold = false, half = false;
+    bool  wetOnly = false;      // in an FX loop: leave the guitar out
 };
 
 class Engine

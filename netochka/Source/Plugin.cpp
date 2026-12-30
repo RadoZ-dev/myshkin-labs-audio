@@ -66,7 +66,7 @@ void Netochka::render (AudioBuffer<float>& io, int numIn)
     s.decay = value (id::decay);                    s.bright = value (id::bright);
     s.drift = value (id::drift);                    s.spread = value (id::spread);
     s.drive = value (id::drive);                    s.dry = value (id::dry);
-    s.wet = value (id::wet);                        s.on = switchOn (swOn);
+    s.wet = value (id::wet);                        s.on = switchOn (swOn); s.wetOnly = wetOnly();
     s.hold = switchOn (swHold);
     engine.process (io, numIn, s);
 }

@@ -4,6 +4,7 @@
 #include "ProgramList.h"
 #include "SwitchLearn.h"
 #include "TempoLink.h"
+#include "FxLoopLink.h"
 
 namespace looper
 {
@@ -76,6 +77,7 @@ private:
 
     int32_t queryIAudioProcessor (const Steinberg::TUID, void**) override;
     Link link { *this };
+    fxloop::Link fxLoop;                        // GuitaRack's FX loop: the loops without the live guitar
     int rigClock = tempolink::notInARig;        // audio thread
 
     void timerCallback() override;

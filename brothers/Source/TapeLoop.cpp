@@ -70,7 +70,7 @@ void Engine::process (AudioBuffer<float>& io, int numIn, const Settings& s)
 
         recGain += fast * ((s.record && s.on && ! s.hold ? 1.0f : 0.0f) - recGain);
         wetGain += fast * ((s.on ? s.wet : 0.0f) - wetGain);
-        dryGain += fast * ((s.on ? s.dry : 1.0f) - dryGain);
+        dryGain += fast * ((s.wetOnly ? 0.0f : s.on ? s.dry : 1.0f) - dryGain);
         holdMix = jlimit (0.0f, 1.0f, holdMix + (s.hold ? 1.0f : -1.0f) / (float) (0.05 * sr));
 
         if (erasing < 1.0f)

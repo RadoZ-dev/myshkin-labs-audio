@@ -24,6 +24,7 @@ public:
 
     void prepareEngine (double sr, int block) override      { engine.prepare (sr, block); }
     void render (AudioBuffer<float>&, int numIn) override;
+    const char* guitarKnob() const override                 { return id::dry; }
     void tapped (int index) override;
     void onTimer() override;
     double getTailLengthSeconds() const override            { return 10.0; }

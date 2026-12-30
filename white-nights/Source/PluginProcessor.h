@@ -3,11 +3,13 @@
 #include "Brand.h"
 #include "ProgramList.h"
 #include "SwitchLearn.h"
+#include "FxLoopLink.h"
 
 namespace frz
 {
 
 class WhiteNightsProcessor final : public AudioProcessor,
+                                   private VST3ClientExtensions,
                                    private Timer
 {
 public:
@@ -32,6 +34,7 @@ public:
     void setCurrentProgram (int i) override             { programs.select (i); }
     const String getProgramName (int i) override        { return programs.name (i); }
     void changeProgramName (int, const String&) override {}
+    VST3ClientExtensions* getVST3ClientExtensions() override    { return this; }
 
     void getStateInformation (MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
@@ -54,6 +57,9 @@ public:
     int  learning() const                       { return learnTarget.load(); }
 
 private:
+    int32_t queryIAudioProcessor (const Steinberg::TUID id, void** obj) override    { return fxLoop.queryInterface (id, obj); }
+    fxloop::Link fxLoop;                        // GuitaRack's FX loop: the freeze without the guitar
+
     void timerCallback() override;
     void readSettings();
     void handleMidi (const MidiBuffer&, bool everyChange, bool momentary);

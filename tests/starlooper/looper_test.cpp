@@ -389,6 +389,16 @@ int main()
             cc (127); cc (0); CHECK (s.engine.getState (0) == State::recording, "one press: recording"); cc (127); cc (0); CHECK (s.engine.getState (0) == State::playing, "one press: playing");
         }
 
+        {
+            // GuitaRack's FX loop: the loops without the live guitar, even with Dry through on
+            StarLooperProcessor s; s.setPlayConfigDetails (2, 2, SR, BS); s.prepareToPlay (SR, BS); AudioBuffer<float> sb (2, BS); MidiBuffer sm;
+            auto level = [&] { for (int k = 0; k < 3; ++k) { for (int c = 0; c < 2; ++c) FloatVectorOperations::fill (sb.getWritePointer (c), 0.5f, BS); s.processBlock (sb, sm); } return sb.getMagnitude (0, BS); };
+            const float dry = level(); s.fxLoop.setWetOnly (1); const float wet = level(); s.fxLoop.setWetOnly (0);
+            CHECK (dry > 0.49f && wet == 0.0f && level() > 0.49f, "FX loop: no live guitar");
+            Steinberg::TUID id; void* o = nullptr; std::memcpy (id, fxloop::interfaceId, 16); const bool a = s.queryIAudioProcessor (id, &o) == Steinberg::kResultOk && o != nullptr;
+            std::memcpy (id, tempolink::interfaceId, 16); CHECK (a && s.queryIAudioProcessor (id, &o) == Steinberg::kResultOk && o != nullptr, "both links offered to GuitaRack");
+        }
+
         std::cout << "Hold STOP to clear\n";
         {
             StarLooperProcessor h; h.setPlayConfigDetails (2, 2, SR, BS); h.prepareToPlay (SR, BS);

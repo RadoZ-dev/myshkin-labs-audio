@@ -29,6 +29,7 @@ struct Settings
     float drive = 0.0f;                 // into the strings
     float dry = 1.0f, wet = 0.7f;
     bool  on = true, hold = false;
+    bool  wetOnly = false;      // in an FX loop: leave the guitar out
 };
 
 class Engine

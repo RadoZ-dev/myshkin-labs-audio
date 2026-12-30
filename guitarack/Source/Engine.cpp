@@ -247,6 +247,8 @@ void Slot::prepare (double sampleRate, int blockSize)
     plugin->prepareToPlay (sampleRate, blockSize);
 
     tempoLink = tempolink::find (*plugin);
+    wetLink = fxloop::find (*plugin);
+    loopBuf.setSize (2, blockSize);
 
     numIn  = plugin->getTotalNumInputChannels();
     numOut = plugin->getTotalNumOutputChannels();
@@ -399,8 +401,111 @@ void Chain::markStale()                       { for (auto& s : slots) s->wasActi
 
 void Chain::process (AudioBuffer<float>& stereo, int n, MidiBus& bus)
 {
-    for (auto& s : slots)
-        s->process (stereo, n, bus);
+    for (int i = 0; i < size();)
+    {
+        auto& s = *slots[(size_t) i];
+        const int end = groupEnd (i);
+        const bool loop = end > i + 1;
+
+        if (s.wetLink != nullptr)
+            s.wetLink->setWetOnly (loop ? 1 : 0);
+
+        if (! loop)
+        {
+            s.process (stereo, n, bus);
+        }
+        else
+        {
+            AudioBuffer<float> own (s.loopBuf.getArrayOfWritePointers(), 2, n);
+
+            if (s.isSynth || s.bypassed.load (std::memory_order_relaxed))
+                own.clear();                            // switched off: the effects ring out, no guitar gets in
+            else
+                for (int ch = 0; ch < 2; ++ch)
+                    own.copyFrom (ch, 0, stereo, ch, 0, n);
+
+            s.process (own, n, bus);
+
+            for (int k = i + 1; k < end; ++k)
+                slots[(size_t) k]->process (own, n, bus);
+
+            for (int ch = 0; ch < 2; ++ch)
+                stereo.addFrom (ch, 0, own, ch, 0, n);
+        }
+
+        i = end;
+    }
+}
+
+int Chain::ownerOf (int index) const
+{
+    while (index > 0 && slots[(size_t) index]->inLoop)
+        --index;
+
+    return index;
+}
+
+int Chain::groupEnd (int index) const
+{
+    ++index;
+
+    while (index < size() && slots[(size_t) index]->inLoop)
+        ++index;
+
+    return index;
+}
+
+bool Chain::canMove (int index, int delta) const
+{
+    if (! isPositiveAndBelow (index, size()) || delta == 0)
+        return false;
+
+    if (slots[(size_t) index]->inLoop)          // within its loop
+        return isPositiveAndBelow (index + delta, size()) && slots[(size_t) (index + delta)]->inLoop;
+
+    return delta < 0 ? index > 0 : groupEnd (index) < size();
+}
+
+bool Chain::canEnterLoop (int index) const
+{
+    if (index <= 0 || index >= size() || hasLoop (index))
+        return false;
+
+    const auto& s = *slots[(size_t) index];
+    return ! s.inLoop && ! s.isSynth && ! s.makesMidi && canHaveLoop (ownerOf (index - 1));
+}
+
+int Chain::numberOf (int index) const
+{
+    const int owner = ownerOf (index);
+    int n = 0;
+
+    for (int i = 0; i < owner; ++i)
+        if (! slots[(size_t) i]->inLoop)
+            ++n;
+
+    return index == owner ? n : 1000 * (n + 1) + index - owner - 1;
+}
+
+int Chain::indexOf (int number) const
+{
+    const int wanted = number < 1000 ? number : number / 1000 - 1;
+    int n = 0;
+
+    for (int i = 0; i < size(); i = groupEnd (i))
+        if (n++ == wanted)
+        {
+            const int index = number < 1000 ? i : i + 1 + number % 1000;
+            return index < groupEnd (i) ? index : -1;
+        }
+
+    return -1;
+}
+
+String Chain::describeNumber (int number)
+{
+    return number < 1000 ? "slot " + String (number + 1)
+                         : "slot " + String (number / 1000) + " FX loop " + String (number % 1000 + 1);
 }
 
 void Chain::releaseNotes (MidiBuffer& dest, int pos)
@@ -414,9 +519,10 @@ int Chain::latency() const
 {
     int total = 0;
 
-    for (auto& s : slots)
-        if (! s->bypassed.load (std::memory_order_relaxed) && ! s->isSynth)     // a synth doesn't delay the guitar
-            total += s->plugin->getLatencySamples();
+    // a synth doesn't delay the guitar, and neither does a plugin with an FX loop
+    for (int i = 0; i < size(); i = groupEnd (i))
+        if (auto& s = *slots[(size_t) i]; ! s.bypassed.load (std::memory_order_relaxed) && ! s.isSynth && ! hasLoop (i))
+            total += s.plugin->getLatencySamples();
 
     return total;
 }
@@ -461,8 +567,8 @@ String MidiMapping::describe() const
         case presetNext:    t = "Next preset"; break;
         case presetPrev:    t = "Previous preset"; break;
         case toggleAB:      t = "A/B switch"; break;
-        case slotBypass:    t = Engine::sectionName (section) + " slot " + String (index + 1) + " on/off"; break;
-        case slotParam:     t = Engine::sectionName (section) + " slot " + String (index + 1) + " parameter #" + String (param + 1); break;
+        case slotBypass:    t = Engine::sectionName (section) + " " + Chain::describeNumber (index) + " on/off"; break;
+        case slotParam:     t = Engine::sectionName (section) + " " + Chain::describeNumber (index) + " parameter #" + String (param + 1); break;
         case masterVolume:  t = "Master volume"; break;
         case inputGain:     t = "Input gain"; break;
         case abMix:         t = "A/B mix"; break;
@@ -471,7 +577,7 @@ String MidiMapping::describe() const
         case seqRestart:    t = "Restart the sequencers"; break;
         case micOnOff:      t = "Mic in the output on/off"; break;
         case micVolume:     t = "Mic volume"; break;
-        case slotLevel:     t = Engine::sectionName (section) + " slot " + String (index + 1) + " synth volume"; break;
+        case slotLevel:     t = Engine::sectionName (section) + " " + Chain::describeNumber (index) + " synth volume"; break;
         default:            t = "?"; break;
     }
 
@@ -571,6 +677,9 @@ std::unique_ptr<XmlElement> Engine::chainToXml (const Chain& c, const String& ta
         e->setAttribute ("bypassed", s->bypassed.load());
         e->setAttribute ("uid", s->uid);
 
+        if (s->inLoop)
+            e->setAttribute ("fxLoop", true);
+
         if (s->windowScale < 0.999f)
             e->setAttribute ("windowScale", (double) s->windowScale);
 
@@ -597,8 +706,15 @@ void Engine::chainFromXml (Chain& c, const XmlElement* xml, StringArray& warning
     if (xml == nullptr)
         return;
 
+    bool ownerMissing = false;
+
     for (auto* e : xml->getChildWithTagNameIterator ("Slot"))
     {
+        const bool inLoop = e->getBoolAttribute ("fxLoop", false);
+
+        if (! inLoop)
+            ownerMissing = true;                // until it's loaded
+
         PluginDescription desc;
         auto* pd = e->getChildByName ("PLUGIN");
 
@@ -640,6 +756,21 @@ void Engine::chainFromXml (Chain& c, const XmlElement* xml, StringArray& warning
         }
 
         slot->level = slot->lastLevel = (float) e->getDoubleAttribute ("level", 1.0);
+
+        if (! inLoop)
+        {
+            ownerMissing = false;
+        }
+        else if (! ownerMissing && ! c.slots.empty())
+        {
+            slot->inLoop = true;
+        }
+        else
+        {
+            slot->bypassed = true;              // it was never meant for the guitar itself
+            warnings.add (desc.name + ": the plugin whose FX loop it was in is missing, so it's switched off");
+        }
+
         c.slots.push_back (std::move (slot));
     }
 }
@@ -835,9 +966,58 @@ String Engine::addPlugin (int section, const PluginDescription& desc)
     return {};
 }
 
+String Engine::addToLoop (int section, int owner, const PluginDescription& desc)
+{
+    auto* c = getChain (section);
+
+    if (c == nullptr || ! isPositiveAndBelow (owner, c->size()) || ! c->canHaveLoop (owner))
+        return "This plugin can't have an FX loop";
+
+    String error;
+    auto slot = createSlot (desc, error);
+
+    if (slot == nullptr)
+        return error;
+
+    if (slot->isSynth || slot->makesMidi)
+        return "Only effects can go into an FX loop";
+
+    slot->inLoop = true;
+
+    {
+        const ScopedLock sl (lock);
+        c->slots.insert (c->slots.begin() + c->groupEnd (owner), std::move (slot));
+    }
+
+    ++changeCounter;
+    return {};
+}
+
+void Engine::setInLoop (int section, int index, bool shouldBeIn)
+{
+    if (auto* c = getChain (section); c != nullptr && isPositiveAndBelow (index, c->size()))
+    {
+        const ScopedLock sl (lock);
+        auto first = c->slots.begin();
+
+        if (shouldBeIn && c->canEnterLoop (index))
+        {
+            c->slots[(size_t) index]->inLoop = true;
+        }
+        else if (! shouldBeIn && c->slots[(size_t) index]->inLoop)
+        {
+            const int end = c->groupEnd (index);                    // it comes right after the loop
+            c->slots[(size_t) index]->inLoop = false;
+            std::rotate (first + index, first + index + 1, first + end);
+        }
+    }
+
+    ++changeCounter;
+}
+
 void Engine::removeSlot (int section, int index)
 {
-    std::unique_ptr<Slot> dead;
+    std::vector<std::unique_ptr<Slot>> dead;
 
     if (auto* c = getChain (section))
     {
@@ -845,8 +1025,10 @@ void Engine::removeSlot (int section, int index)
         {
             const ScopedLock sl (lock);
             ++panicCount;       // its notes would never end
-            dead = std::move (c->slots[(size_t) index]);
-            c->slots.erase (c->slots.begin() + index);
+            const auto first = c->slots.begin() + index;
+            const auto last = c->slots.begin() + (c->slots[(size_t) index]->inLoop ? index + 1 : c->groupEnd (index));
+            dead.insert (dead.end(), std::make_move_iterator (first), std::make_move_iterator (last));
+            c->slots.erase (first, last);
             forgetMissingTargets();
         }
     }
@@ -858,13 +1040,19 @@ void Engine::moveSlot (int section, int index, int delta)
 {
     if (auto* c = getChain (section))
     {
-        const int other = index + delta;
-
-        if (isPositiveAndBelow (index, (int) c->slots.size()) && isPositiveAndBelow (other, (int) c->slots.size()))
+        if (c->canMove (index, delta))
         {
             const ScopedLock sl (lock);
             ++panicCount;
-            std::swap (c->slots[(size_t) index], c->slots[(size_t) other]);
+            const auto first = c->slots.begin();
+            const int end = c->groupEnd (index);
+
+            if (c->slots[(size_t) index]->inLoop)
+                std::swap (c->slots[(size_t) index], c->slots[(size_t) (index + delta)]);
+            else if (delta < 0)                         // a plugin takes its FX loop along
+                std::rotate (first + c->ownerOf (index - 1), first + index, first + end);
+            else
+                std::rotate (first + index, first + end, first + c->groupEnd (end));
         }
     }
 
@@ -1319,10 +1507,12 @@ void Engine::applyMapping (const MidiMapping& m, int value)
         {
             auto* c = chainFor (m.section, pending);
 
-            if (c == nullptr || ! isPositiveAndBelow (m.index, (int) c->slots.size()))
+            const int index = c != nullptr ? c->indexOf (m.index) : -1;
+
+            if (index < 0)
                 break;
 
-            auto& s = *c->slots[(size_t) m.index];
+            auto& s = *c->slots[(size_t) index];
 
             if (m.target == MidiMapping::slotBypass)
             {

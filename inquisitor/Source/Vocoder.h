@@ -34,6 +34,7 @@ struct Settings
     float voiceDb = 0.0f, gateDb = -50.0f;
     float voiceOut = 0.0f, guitarOut = 0.0f, wet = 1.0f;
     bool  on = true, hold = false;
+    bool  wetOnly = false;      // in an FX loop: leave the guitar out
 };
 
 class Fft
@@ -96,7 +97,7 @@ private:
 
     struct Dirt { double last = 0, lastInt = 0; float dcX = 0, dcY = 0; };
     std::array<Dirt, 2> dirt;
-    float guitarMix = 1.0f, wetG = 1.0f, voiceG = 0.0f, dryG = 0.0f, onG = 1.0f, voiceGain = 1.0f;
+    float guitarMix = 1.0f, wetG = 1.0f, voiceG = 0.0f, dryG = 0.0f, passG = 1.0f, onG = 1.0f, voiceGain = 1.0f;
     Random rng { 1880 };
 };
 } // namespace inq

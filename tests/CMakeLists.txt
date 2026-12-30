@@ -10,9 +10,10 @@ target_include_directories(RackTest PRIVATE ${ROOT}/guitarack/Source ${ROOT}/sha
 target_compile_definitions(RackTest PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1 ${TEST_DEFS} JUCE_PLUGINHOST_VST3=1
     STARLOOPER_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:StarLooper_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>"
     INQUISITOR_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:GrandInquisitor_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>"
+    NETOCHKA_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:Netochka_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>"
     THEDOUBLE_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:TheDouble_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
 target_link_libraries(RackTest PRIVATE juce::juce_audio_utils MyshkinBrand)
-add_dependencies(RackTest StarLooper_VST3 TheDouble_VST3 GrandInquisitor_VST3)
+add_dependencies(RackTest StarLooper_VST3 TheDouble_VST3 GrandInquisitor_VST3 Netochka_VST3)
 add_test(NAME guitarack COMMAND RackTest)
 
 # GuitaRack.vst3 loaded the way a DAW does: Program Changes, mapped CCs, preset parameters, project recall

@@ -107,7 +107,7 @@ void Raskol::render (AudioBuffer<float>& io, int numIn)
     s.reverse = value (id::reverse);                s.maxTimes = roundToInt (value (id::times));
     s.glitchLoop = value (id::glitchLoop) > 0.5f;   s.pitch = value (id::pitch);
     s.spread = value (id::spread);                  s.dry = value (id::dry);
-    s.wet = value (id::wet);                        s.on = switchOn (swOn);
+    s.wet = value (id::wet);                        s.on = switchOn (swOn); s.wetOnly = wetOnly();
     engine.process (io, numIn, s, switchOn (swRec), switchOn (swPlay), switchOn (swBack));
 }
 

@@ -42,6 +42,9 @@ int main() {
   p.learn (WhiteNightsProcessor::actFreeze);
   for (int i = 0; i < 2; ++i) { m.addEvent (MidiMessage::controllerEvent (1, 30, 127), 0); secs (0.2, true); m.addEvent (MidiMessage::controllerEvent (1, 30, 0), 0); secs (0.2, true); p.timerCallback();
     CHECK (p.params.getRawParameterValue (id::fsMode)->load() == 1.0f && p.engine.frozen.load() == (i == 1), (i == 0 ? "momentary switch recognised while learning" : "one press, one freeze")); }
+  { WhiteNightsProcessor f; f.setPlayConfigDetails (2, 2, SR, BS); f.prepareToPlay (SR, BS);
+    auto level = [&] { AudioBuffer<float> x (2, BS); MidiBuffer none; for (int k = 0; k < 40; ++k) { for (int c = 0; c < 2; ++c) FloatVectorOperations::fill (x.getWritePointer (c), 0.5f, BS); f.processBlock (x, none); } return x.getMagnitude (0, BS); };
+    const float dry = level(); f.fxLoop.setWetOnly (1); const float wet = level(); f.fxLoop.setWetOnly (0); CHECK (dry > 0.4f && wet < 0.01f, "FX loop: no guitar"); }
   p.learn (WhiteNightsProcessor::knobBase + 6); m.addEvent (MidiMessage::controllerEvent (1, 11, 64), 0); block (false);
   CHECK (p.getMapping (WhiteNightsProcessor::knobBase + 6) >= 0, "PITCH knob learned CC 11 (expression pedal)");
   m.addEvent (MidiMessage::controllerEvent (1, 11, 127), 0); block (false); p.timerCallback();

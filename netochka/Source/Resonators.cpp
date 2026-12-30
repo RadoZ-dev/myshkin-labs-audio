@@ -186,7 +186,7 @@ void Engine::process (AudioBuffer<float>& io, int numIn, const Settings& s)
         const float inL = numIn > 0 ? L[i] : 0.0f, inR = numIn > 1 && R != nullptr ? R[i] : inL;
         inGate  += fast * ((s.on && ! s.hold ? 1.0f : 0.0f) - inGate);       // off: the strings ring out
         wetGain += fast * (s.wet - wetGain);
-        dryGain += fast * ((s.on ? s.dry : 1.0f) - dryGain);
+        dryGain += fast * ((s.wetOnly ? 0.0f : s.on ? s.dry : 1.0f) - dryGain);
         modelFade = jmin (1.0f, modelFade + 1.0f / (float) (0.02 * sr));
 
         float x = 0.5f * (inL + inR);

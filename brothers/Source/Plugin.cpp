@@ -76,7 +76,7 @@ void Brothers::render (AudioBuffer<float>& io, int numIn)
     s.seconds = value (id::length);     s.regen = value (id::regen);    s.wear = value (id::wear);
     s.wow = value (id::wow);            s.hiss = value (id::hiss);      s.split = value (id::split);
     s.cross = value (id::cross);        s.dry = value (id::dry);        s.wet = value (id::wet);
-    s.on = switchOn (swOn);             s.record = switchOn (swRecord); s.hold = switchOn (swHold);
+    s.on = switchOn (swOn); s.wetOnly = wetOnly();             s.record = switchOn (swRecord); s.hold = switchOn (swHold);
     s.half = switchOn (swHalf);
 
     if (const int b = roundToInt (value (id::bars)); b > 0)

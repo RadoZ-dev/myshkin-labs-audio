@@ -516,7 +516,7 @@ void Engine::process (AudioBuffer<float>& io, int numIn, const Settings& s, bool
             if (! more) v.active = false;
         }
 
-        dryGain += fast * ((s.on ? s.dry : 1.0f) - dryGain);
+        dryGain += fast * ((s.wetOnly ? 0.0f : s.on ? s.dry : 1.0f) - dryGain);
         wetGain += fast * (s.wet - wetGain);
         auto top = [] (float x) { const float a = std::abs (x); return a < 0.9f ? x : std::copysign (0.9f + 0.3f * std::tanh ((a - 0.9f) / 0.3f), x); };
         wl = top (wl * wetGain);

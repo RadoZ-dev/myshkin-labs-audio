@@ -26,6 +26,8 @@ private:
     struct Row;
     void showAddMenu();
     void handleMenu (int index, Slot*, int result);
+    void addToLoop (int index, Slot*, const PluginDescription&);
+    Array<PluginDescription> effects() const;           // the scanned plugins that can process the guitar
 
     Engine& engine;
     const int section;
@@ -34,7 +36,7 @@ private:
     std::function<void (const String&)> setStatus;
     TextButton addButton { "+ Add plugin" };
     OwnedArray<Row> rows;
-    std::vector<Slot*> cached;
+    std::vector<std::pair<Slot*, bool>> cached;     // and whether it's in an FX loop
 };
 
 //==============================================================================

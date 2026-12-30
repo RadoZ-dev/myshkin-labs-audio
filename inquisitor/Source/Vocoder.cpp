@@ -433,11 +433,12 @@ void Engine::process (AudioBuffer<float>& io, const float* gL, const float* gR, 
 
         wetG   += fast * (s.wet - wetG);
         voiceG += fast * (s.voiceOut - voiceG);
-        dryG   += fast * (s.guitarOut - dryG);
+        dryG   += fast * ((s.wetOnly ? 0.0f : s.guitarOut) - dryG);
+        passG  += fast * ((s.wetOnly ? 0.0f : 1.0f) - passG);      // switched off: the guitar, or nothing
         onG    += fast * ((s.on ? 1.0f : 0.0f) - onG);
 
         const float oL = wL * wetG + v * voiceG + inL * dryG, oR = wR * wetG + v * voiceG + inR * dryG;
-        const float yL = inL + onG * (oL - inL), yR = inR + onG * (oR - inR);
+        const float pL = inL * passG, pR = inR * passG, yL = pL + onG * (oL - pL), yR = pR + onG * (oR - pR);
         if (R != nullptr) { L[i] = yL; R[i] = yR; }
         else              { L[i] = 0.5f * (yL + yR); }
     }

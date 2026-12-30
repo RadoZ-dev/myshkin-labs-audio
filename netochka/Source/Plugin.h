@@ -22,6 +22,7 @@ public:
 
     void prepareEngine (double sr, int) override            { engine.prepare (sr); }
     void render (AudioBuffer<float>&, int numIn) override;
+    const char* guitarKnob() const override                 { return id::dry; }
     void tapped (int index) override                        { if (index == swStrum) engine.strum(); }
     void noteReceived (const MidiMessage&) override;
     double getTailLengthSeconds() const override            { return 20.0; }

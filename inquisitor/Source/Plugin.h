@@ -24,6 +24,7 @@ public:
 
     void prepareEngine (double sr, int block) override;
     void render (AudioBuffer<float>&, int numIn) override;
+    const char* guitarKnob() const override                 { return id::dry; }
     void noteReceived (const MidiMessage& m) override       { if (m.isNoteOn()) engine.noteOn (m.getNoteNumber()); else engine.noteOff (m.getNoteNumber()); }
     double getTailLengthSeconds() const override            { return 0.5; }
     AudioProcessorEditor* createEditor() override;

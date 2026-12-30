@@ -211,7 +211,7 @@ void StarLooperProcessor::readSettings()
     }
 
     settings.playMode = i (playMode);      settings.switchMode = i (switchMode);
-    settings.sync = b (sync);              settings.dryThrough = b (dry);
+    settings.sync = b (sync);              settings.dryThrough = b (dry) && ! fxLoop.wetOnly();
     settings.autoRecord = b (autoRec);     settings.autoRecordDb = autoRecDb->load();
     settings.fadeSeconds = fade->load();   settings.manualBpm = bpm->load();
     settings.loopsLevel = loopsLevel->load();
@@ -297,8 +297,7 @@ int32_t StarLooperProcessor::queryIAudioProcessor (const Steinberg::TUID id, voi
         return Steinberg::kResultOk;
     }
 
-    *obj = nullptr;
-    return Steinberg::kNoInterface;
+    return fxLoop.queryInterface (id, obj);
 }
 
 Steinberg::tresult PLUGIN_API StarLooperProcessor::Link::queryInterface (const Steinberg::TUID id, void** obj)

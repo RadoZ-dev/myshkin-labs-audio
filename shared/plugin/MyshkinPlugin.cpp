@@ -686,6 +686,10 @@ Knob& EditorBase::addKnob (const char* pid, const String& title, Colour c, const
     auto* k = new Knob (*this, pid, title, c, tip, bipolar);
     owned.add (k);
     addAndMakeVisible (k);
+
+    if (base.guitarKnob() != nullptr && String (pid) == base.guitarKnob())
+        guitar = k;
+
     return *k;
 }
 
@@ -801,7 +805,14 @@ void EditorBase::timerCallback()
 {
     const float lvl = base.inputLevel.exchange (0.0f);
     inLevel = jmax (lvl, inLevel * 0.85f);
-    statusLabel.setText (base.learning() >= 0 ? "learning: " + base.targetName (base.learning()) : String(), dontSendNotification);
+    statusLabel.setText (base.learning() >= 0 ? "learning: " + base.targetName (base.learning())
+                         : base.wetOnly() ? String ("FX loop: no guitar") : String(), dontSendNotification);
+
+    if (guitar != nullptr && guitar->isEnabled() == base.wetOnly())
+    {
+        guitar->setEnabled (! base.wetOnly());          // the guitar goes around this plugin
+        guitar->setAlpha (base.wetOnly() ? 0.35f : 1.0f);
+    }
 
     if (const auto c = base.presetChanged.load(); c != lastPresetChange)
     {

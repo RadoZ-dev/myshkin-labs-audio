@@ -17,6 +17,7 @@ inline constexpr int maxSlices = 16;
 struct Settings
 {
     bool  on = true;
+    bool  wetOnly = false;      // in an FX loop: leave the guitar out
     bool  equal = false;                // false = cut at transients
     int   slices = 16;                  // most pieces (equal: exactly this many)
     float sensitivity = 0.5f;

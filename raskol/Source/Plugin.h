@@ -31,6 +31,7 @@ public:
 
     void prepareEngine (double sr, int) override            { engine.prepare (sr); }
     void render (AudioBuffer<float>&, int numIn) override;
+    const char* guitarKnob() const override                 { return id::dry; }
     void noteReceived (const MidiMessage&) override;
     void onTimer() override;
     double getTailLengthSeconds() const override            { return 0.0; }

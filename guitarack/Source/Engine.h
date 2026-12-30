@@ -2,6 +2,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "StepSequencer.h"
 #include "TempoLink.h"
+#include "FxLoopLink.h"
 
 namespace rack
 {
@@ -43,9 +44,12 @@ struct Slot
 {
     std::unique_ptr<AudioPluginInstance> plugin;
     tempolink::ITempoLink* tempoLink = nullptr; // StarLooper; part of the plugin
+    fxloop::IFxLoop* wetLink = nullptr;         // our plugins that can leave the guitar out; part of the plugin
     PluginDescription desc;
     int uid = 0;                                // stays with the plugin when it is moved or saved
     std::atomic<bool> bypassed { false };
+    bool inLoop = false;                        // an effect in the FX loop of the plugin before it (see Chain)
+    AudioBuffer<float> loopBuf;                 // the sound in our own FX loop
 
     int numIn = 2, numOut = 2;                  // all channels
     int mainIn = 2;                             // without the sidechain
@@ -70,9 +74,25 @@ struct Slot
     void process (AudioBuffer<float>& stereo, int numSamples, MidiBus&);
 };
 
+// Plugins in order. A plugin can have an FX loop: the slots right after it with `inLoop` set. They get
+// that plugin's own sound only; the guitar goes around the whole group, and the result is added to it.
 struct Chain
 {
     std::vector<std::unique_ptr<Slot>> slots;
+
+    int  size() const                           { return (int) slots.size(); }
+    int  ownerOf (int index) const;             // of an effect in a loop; any other slot is its own
+    int  groupEnd (int index) const;            // first slot after the plugin and its FX loop
+    bool hasLoop (int index) const              { return ! slots[(size_t) index]->inLoop && groupEnd (index) > index + 1; }
+    bool canHaveLoop (int index) const          { return ! slots[(size_t) index]->inLoop && ! slots[(size_t) index]->makesMidi; }
+    bool canMove (int index, int delta) const;
+    bool canEnterLoop (int index) const;        // of the plugin before it
+
+    // MIDI mappings keep a slot by number: 0, 1, 2... for the chain, and 1000 x (its plugin + 1) + 0, 1, 2...
+    // for effects in a loop. So a new effect in a loop doesn't move everybody else's footswitches.
+    int  numberOf (int index) const;
+    int  indexOf (int number) const;            // -1 if it isn't there
+    static String describeNumber (int number);
 
     void prepare (double sampleRate, int blockSize);
     void process (AudioBuffer<float>& stereo, int numSamples, MidiBus&);
@@ -238,7 +258,9 @@ public:
     static String sectionName (int section);
 
     String addPlugin (int section, const PluginDescription&);
-    void   removeSlot (int section, int index);
+    String addToLoop (int section, int ownerIndex, const PluginDescription&);     // adds an effect to its FX loop
+    void   setInLoop (int section, int index, bool);    // into the loop of the plugin before it / out of it
+    void   removeSlot (int section, int index);         // and its FX loop
     void   moveSlot (int section, int index, int delta);
     void   openEditor (Slot&);
     void   setWindowScale (Slot&, float);

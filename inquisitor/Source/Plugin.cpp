@@ -73,7 +73,7 @@ void Inquisitor::render (AudioBuffer<float>& io, int numIn)
     s.dirt = value (id::dirt);                      s.voiceDb = value (id::voiceDb);
     s.gateDb = value (id::gate);                    s.voiceOut = value (id::voiceOut);
     s.guitarOut = value (id::dry);                  s.wet = value (id::wet);
-    s.on = switchOn (swOn);                         s.hold = switchOn (swHold);
+    s.on = switchOn (swOn); s.wetOnly = wetOnly();                         s.hold = switchOn (swHold);
 
     int from = roundToInt (value (id::voiceIn));
     if (from == voiceAuto) from = side != nullptr ? voiceSide : voiceRight;

@@ -74,6 +74,23 @@ be automated or put on a macro / quick control.
 - Tempo: BPM box or **Tap**. With StarLooper in the rack, its first loop sets the tempo – see below. (Ableton Link was removed in 0.4: to follow a DAW, use the plugin inside it.)
 - First launch imports the session from the old GuitarRack app.
 
+## FX loops: effects for one plugin's sound only (0.7)
+
+```
+guitar ------------------------------------------(+)--> next plugin
+   \--> Netochka --> reverb --> tremolo ----------/
+```
+
+Slot `...` > *FX loop: add an effect to this plugin's sound only*. The effects appear indented under the plugin. They hear only what that plugin makes; your guitar goes around them untouched and without extra latency.
+
+- **Our plugins that add a sound to the guitar** (Netochka, Aglaya, Brothers, Raskol, White Nights, The Grand Inquisitor, StarLooper) leave the guitar out by themselves while they have a loop: the GUITAR knob does nothing then, and neither a preset nor EFFECT off lets it in. They need the versions that came with GuitaRack 0.7 or newer.
+- **Other plugins:** set them to 100% wet (mix up, or dry down), or you'll hear the guitar twice.
+- **Synths** can have a loop too, e.g. a rotary speaker on an organ. The Double can't: it makes notes, not sound.
+- Switched off, the plugin is silent and the effects after it ring out.
+- An effect that's already in the rack: `...` > *Move into the FX loop of ...*, and *Take out of the FX loop*. Moving or removing a plugin takes its loop along.
+- MIDI learn and sequencers work as for any other plugin. In the MIDI map an effect in a loop is called *slot 2 FX loop 1*; adding effects to a loop doesn't change the numbers of the other slots.
+- In **Output**, the plugin and its effects keep ringing when you change presets.
+
 ## Tempo from StarLooper (0.6)
 
 Without a DAW, GuitaRack follows StarLooper (0.2 or newer): when you close the first loop, the delays, step sequencers and everything else that follows the tempo take over its tempo, with bar 1 at the start of the loop. The toolbar says *Tempo from loop*, and the BPM box and Tap are off for as long as there is a loop, also a stopped one. Clear the loops and the tempo stays, but it's yours to change again.

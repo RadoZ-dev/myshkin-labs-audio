@@ -405,6 +405,79 @@ int main()
         g.removeSeqTarget (0, 1); play (512); CHECK (near (in1->k->get(), 0.3f)); g.removeSlot (secOutput, 1); CHECK (q.targets.empty()); g.removeSequencer (0); CHECK (g.presets[0]->sequencers.size() == 2); play (512);
         std::cout << "sequencers: range, glide, directions, knobs put back, footswitches, saving, assigning checked\n";
     }
+    // ---- FX loops: effects for one plugin's sound only ----
+    {
+        Engine g; g.prepare (48000.0, 64); gE = &g; auto& c = g.outputChain;
+        AudioBuffer<float> b (2, 200); MidiBuffer m;
+        auto out = [&] { for (int k = 0; k < 2; ++k) { for (int i = 0; i < 200; ++i) { b.setSample (0, i, 1.0f); b.setSample (1, i, 0.0f); } g.process (b, 1, 2, m, nullptr); m.clear(); } return b.getSample (0, 199); };
+        auto uid = 100; auto push = [&] (float gain, bool loop, int lat = 0) { add (c, gain, lat, false, "G" + String (gain)); c.slots.back()->inLoop = loop; c.slots.back()->uid = ++uid; return c.slots.back().get(); };
+        auto order = [&] { String t; for (auto& s : c.slots) t << (s->inLoop ? "(" : "") << s->desc.name.substring (1) << (s->inLoop ? ")" : "") << " "; return t.trim(); };
+
+        push (2.0f, false); auto* own = push (3.0f, false, 10); auto* fx1 = push (5.0f, true, 7); push (7.0f, true); push (11.0f, false);
+        CHECK (near (out(), (2.0f + 2.0f * 3 * 5 * 7) * 11.0f));                    // guitar around it, its sound through the loop
+        CHECK (g.pathLatency.load() == 0);                                          // the guitar isn't late
+        fx1->bypassed = true; CHECK (near (out(), (2.0f + 2.0f * 3 * 7) * 11.0f)); fx1->bypassed = false;
+        own->bypassed = true; CHECK (near (out(), 2.0f * 11.0f)); own->bypassed = false;        // off: no guitar into the loop
+
+        // numbers for footswitches: the chain counts as if the loop weren't there
+        CHECK (c.numberOf (0) == 0 && c.numberOf (1) == 1 && c.numberOf (2) == 2000 && c.numberOf (3) == 2001 && c.numberOf (4) == 2);
+        for (int i = 0; i < 5; ++i) CHECK (c.indexOf (c.numberOf (i)) == i);
+        CHECK (c.indexOf (3) == -1 && c.indexOf (2002) == -1 && c.indexOf (1000) == -1 && Chain::describeNumber (2001) == "slot 2 FX loop 2");
+        MidiMapping mm; mm.section = secOutput; mm.index = c.numberOf (4); mm.cc = 30; g.mappings.push_back (mm); mm.index = c.numberOf (3); mm.cc = 31; g.mappings.push_back (mm);
+        m.addEvent (MidiMessage::controllerEvent (1, 30, 0), 0); CHECK (near (out(), 2.0f + 2.0f * 3 * 5 * 7));
+        m.addEvent (MidiMessage::controllerEvent (1, 30, 127), 0); m.addEvent (MidiMessage::controllerEvent (1, 31, 0), 0); CHECK (near (out(), (2.0f + 2.0f * 3 * 5) * 11.0f));
+        m.addEvent (MidiMessage::controllerEvent (1, 31, 127), 0); out();
+
+        // moving
+        CHECK (order() == "2 3 (5) (7) 11" && c.canMove (2, 1) && ! c.canMove (2, -1) && ! c.canMove (3, 1) && c.canMove (1, 1) && ! c.canMove (4, 1) && ! c.canMove (0, -1));
+        g.moveSlot (secOutput, 2, 1);  CHECK (order() == "2 3 (7) (5) 11");
+        g.moveSlot (secOutput, 1, -1); CHECK (order() == "3 (7) (5) 2 11");
+        g.moveSlot (secOutput, 0, 1);  CHECK (order() == "2 3 (7) (5) 11");
+        g.moveSlot (secOutput, 4, -1); CHECK (order() == "2 11 3 (7) (5)");
+        g.moveSlot (secOutput, 1, 1);  CHECK (order() == "2 3 (7) (5) 11");
+        CHECK (c.canEnterLoop (4) && c.canEnterLoop (1) == false && ! c.canEnterLoop (0));
+        g.setInLoop (secOutput, 4, true);  CHECK (order() == "2 3 (7) (5) (11)" && near (out(), 2.0f + 2.0f * 3 * 7 * 5 * 11));
+        g.setInLoop (secOutput, 2, false); CHECK (order() == "2 3 (5) (11) 7" && near (out(), (2.0f + 2.0f * 3 * 5 * 11) * 7));
+
+        // saved and loaded (these test plugins can't be loaded again, so look at the file), an effect without its plugin
+        auto xml = g.chainToXml (c, "Output"); StringArray flags; for (auto* e : xml->getChildWithTagNameIterator ("Slot")) flags.add (e->getStringAttribute ("fxLoop", "-"));
+        CHECK (flags.joinIntoString (" ") == "- - 1 1 -");
+
+        {
+            SharedResourcePointer<brand::LookAndFeel> look; MainComponent ui (g); ui.setLookAndFeel (&look.get()); ui.setSize (1240, 600); ui.timerCallback();
+            auto img = ui.createComponentSnapshot (ui.getLocalBounds(), true, 1.5f); ui.setLookAndFeel (nullptr);
+            const auto f = File::getSpecialLocation (File::tempDirectory).getChildFile ("guitarack-fxloop.png"); f.deleteFile(); FileOutputStream os (f); PNGImageFormat().writeImageToStream (img, os);
+        }
+        g.removeSlot (secOutput, 2); CHECK (order() == "2 3 (11) 7");
+        g.removeSlot (secOutput, 1); CHECK (order() == "2 7" && near (out(), 14.0f));
+        std::cout << "FX loop: routing, numbers, moving\n";
+    }
+    {
+        // the real Netochka: only the strings, whatever GUITAR, its presets or EFFECT say; and through a save and load
+        Engine g; g.prepare (48000.0, 256); gE = &g; VST3PluginFormat fmt; OwnedArray<PluginDescription> found, st; fmt.findAllTypesForFile (found, NETOCHKA_VST3); fmt.findAllTypesForFile (st, STARLOOPER_VST3);
+        CHECK (g.addPlugin (secOutput, *found[0]).isEmpty()); auto* net = g.outputChain.slots[0].get(); CHECK (net->wetLink != nullptr && g.outputChain.canHaveLoop (0));
+        auto param = [] (Slot& s, const String& n) { for (auto* p : s.plugin->getParameters()) if (p->getName (64) == n) return p; CHECK (false); return (AudioProcessorParameter*) nullptr; };
+        AudioBuffer<float> b (2, 256); MidiBuffer m; double ph = 0;
+        // level of the guitar (a 1 kHz tone no string knows) in the output, after `blocks`
+        auto tone = [&] (int blocks) { double re = 0, im = 0; for (int k = 0; k < blocks + 150; ++k) { for (int i = 0; i < 256; ++i) { const float x = 0.3f * (float) std::sin (ph + MathConstants<double>::twoPi * i / 48.0); b.setSample (0, i, x); b.setSample (1, i, 0); }
+            const double p0 = ph; ph = std::fmod (ph + MathConstants<double>::twoPi * 256 / 48.0, MathConstants<double>::twoPi); g.process (b, 1, 2, m, nullptr); if (k >= blocks) for (int i = 0; i < 256; ++i) { const double a = p0 + MathConstants<double>::twoPi * i / 48.0; re += b.getSample (0, i) * std::sin (a); im += b.getSample (0, i) * std::cos (a); } }
+            return std::hypot (re, im) * 2 / (150 * 256) / 0.3; };
+        param (*net, "Strings")->setValue (0.0f); const double plain = tone (100); CHECK (std::abs (plain - 1.0) < 0.02);
+        CHECK (g.addToLoop (secOutput, 0, *st[0]).isEmpty()); auto* fx = g.outputChain.slots[1].get(); CHECK (fx->inLoop);
+        CHECK (std::abs (tone (100) - 1.0) < 0.02);                                             // around it once, not twice
+        param (*net, "Effect on")->setValue (0.0f); CHECK (std::abs (tone (100) - 1.0) < 0.02);   // EFFECT off
+        param (*net, "Effect on")->setValue (1.0f);
+
+        auto xml = g.toXml(); Engine h; h.prepare (48000.0, 256); CHECK (h.restore (*xml).isEmpty());
+        CHECK (h.outputChain.size() == 2 && h.outputChain.slots[1]->inLoop && ! h.outputChain.slots[0]->inLoop && h.outputChain.hasLoop (0));
+        auto* outXml = xml->getChildByName ("Output"); outXml->getChildByName ("Slot")->getChildByName ("PLUGIN")->setAttribute ("file", "/nowhere/Gone.vst3");
+        Engine q; q.prepare (48000.0, 256); const auto warn = q.restore (*xml); CHECK (warn.size() == 2 && q.outputChain.size() == 1 && ! q.outputChain.slots[0]->inLoop && q.outputChain.slots[0]->bypassed.load());
+
+        g.removeSlot (secOutput, 1); CHECK (std::abs (tone (100) - 1.0) < 0.02 && ! g.outputChain.hasLoop (0));
+        g.outputChain.slots[0]->bypassed = false; param (*net, "Guitar")->setValue (0.0f); CHECK (tone (200) < 0.02);        // its own knob works again
+        std::cout << "FX loop: the real Netochka, strings only\n";
+    }
+
     // ---- the real StarLooper sets GuitaRack's tempo; a DAW sets both ----
     {
         Engine g; g.prepare (48000.0, 256); gE = &g; g.requestedBpm = 133.0;

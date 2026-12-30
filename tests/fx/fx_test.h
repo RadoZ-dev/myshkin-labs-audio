@@ -120,6 +120,20 @@ template <class P> void commonChecks (int onSwitch, int stateSwitch, const char*
     Rig<P> off; off.set (onId, 0); off.rest (0.3); const size_t from = off.L.size(); const auto x = sine (330, 0.5); off.play (x); float diff = 0;
     for (size_t i = 0; i < x.size(); ++i) diff = std::max (diff, std::abs (off.L[from + i] - x[i]));
     CHECK (diff < 0.001f && onSwitch >= 0, "switched off, the guitar passes through untouched");
+
+    if (p.guitarKnob() != nullptr)          // GuitaRack's FX loop: the plugin's own sound, never the guitar
+    {
+        Steinberg::TUID id; std::memcpy (id, fxloop::interfaceId, 16); void* link = nullptr;
+        for (bool on : { false, true })
+        {
+            Rig<P> w; w.set (onId, on); w.set ("wet", 0); w.set (p.guitarKnob(), 1);
+            CHECK (w.p.queryIAudioProcessor (id, &link) == Steinberg::kResultOk && link != nullptr, "FX loop: offered to GuitaRack");
+            static_cast<fxloop::IFxLoop*> (link)->setWetOnly (1); w.rest (0.5); const size_t a = w.L.size(); w.play (x); float loud = 0;
+            for (size_t i = a; i < w.L.size(); ++i) loud = std::max (loud, std::abs (w.L[i]));
+            CHECK (loud < 0.001f, String ("FX loop: no guitar, ") + (on ? "GUITAR up" : "switched off"));
+            static_cast<fxloop::IFxLoop*> (link)->setWetOnly (0); w.rest (0.5); w.play (x); CHECK (w.amp (330, 0.3) > 0.45, "...and back without a loop");
+        }
+    }
 }
 
 inline void saveImage (AudioProcessorEditor& ed, const char* file)

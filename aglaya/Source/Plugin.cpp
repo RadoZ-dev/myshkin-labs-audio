@@ -97,7 +97,7 @@ void Aglaya::render (AudioBuffer<float>& io, int numIn)
     s.repeats = value (id::repeats);                    s.shape = value (id::shape);
     s.pitch = value (id::pitch);                        s.reverse = value (id::reverse);
     s.drift = value (id::drift);                        s.spread = value (id::spread);
-    s.tone = value (id::tone);                          s.dry = value (id::dry);
+    s.tone = value (id::tone);                          s.dry = wetOnly() ? 0.0f : value (id::dry);
     s.wet = value (id::wet);                            s.on = switchOn (swOn);
     s.hold = switchOn (swHold);
 

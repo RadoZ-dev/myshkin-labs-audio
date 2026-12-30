@@ -11,7 +11,7 @@ struct ChainView::Row final : public Component
 {
     Row (ChainView& o, int i, Slot& s) : owner (o), index (i), slot (s)
     {
-        power.setTooltip ("Effect on / off");
+        power.setTooltip (slot.inLoop ? "Effect on / off.  It's in an FX loop: it hears only the plugin above, not your guitar" : "Effect on / off");
         power.onClick = [this] { slot.bypassed = ! power.getToggleState(); };
         addAndMakeVisible (power);
 
@@ -48,6 +48,10 @@ struct ChainView::Row final : public Component
     void resized() override
     {
         auto r = getLocalBounds().reduced (0, 2);
+
+        if (slot.inLoop)
+            r.removeFromLeft (loopIndent);
+
         power.setBounds (r.removeFromLeft (30));
         menu.setBounds (r.removeFromRight (34));
 
@@ -57,8 +61,25 @@ struct ChainView::Row final : public Component
         name.setBounds (r.reduced (3, 0));
     }
 
+    void paint (Graphics& g) override
+    {
+        if (! slot.inLoop)
+            return;
+
+        // a line from the plugin above
+        const float x = 15.0f, mid = (float) getHeight() * 0.5f;
+        g.setColour (owner.accent.withAlpha (0.7f));
+        g.fillRect (x, 0.0f, 1.5f, lastInLoop ? mid : (float) getHeight());
+        g.fillRect (x, mid, (float) loopIndent - x + 2.0f, 1.5f);
+    }
+
     void showMenu()
     {
+        auto* chain = owner.engine.getChain (owner.section);
+
+        if (chain == nullptr || ! isPositiveAndBelow (index, chain->size()) || chain->slots[(size_t) index].get() != &slot)
+            return;
+
         PopupMenu m;
         m.addItem (1, "Open plugin window");
         PopupMenu sizes;
@@ -83,21 +104,44 @@ struct ChainView::Row final : public Component
 
         m.addSubMenu ("MIDI learn: parameter (expression pedal)", params, params.getNumItems() > 0);
         m.addSeparator();
-        m.addItem (3, "Move up", index > 0);
-        m.addItem (4, "Move down", index < owner.rows.size() - 1);
-        m.addItem (5, "Remove");
+        const auto types = owner.effects();
+
+        if (chain->canHaveLoop (index))
+        {
+            PopupMenu fx;
+            KnownPluginList::addToMenu (fx, types, KnownPluginList::sortByManufacturer);
+            m.addSubMenu ("FX loop: add an effect to this plugin's sound only", fx, ! types.isEmpty());
+        }
+
+        if (chain->canEnterLoop (index))
+            m.addItem (8, "Move into the FX loop of " + chain->slots[(size_t) chain->ownerOf (index - 1)]->plugin->getName());
+
+        if (slot.inLoop)
+            m.addItem (9, "Take out of the FX loop");
+
+        m.addSeparator();
+        m.addItem (3, "Move up", chain->canMove (index, -1));
+        m.addItem (4, "Move down", chain->canMove (index, 1));
+        m.addItem (5, chain->hasLoop (index) ? "Remove, with its FX loop" : "Remove");
 
         m.showMenuAsync (PopupMenu::Options().withTargetComponent (&menu),
-                         [safe = Component::SafePointer<ChainView> (&owner), i = index, s = &slot] (int result)
+                         [safe = Component::SafePointer<ChainView> (&owner), i = index, s = &slot, types] (int result)
                          {
-                             if (safe != nullptr && result != 0)
+                             if (safe == nullptr || result == 0)
+                                 return;
+
+                             if (const int fx = KnownPluginList::getIndexChosenByMenu (types, result); isPositiveAndBelow (fx, types.size()))
+                                 safe->addToLoop (i, s, types.getReference (fx));
+                             else
                                  safe->handleMenu (i, s, result);
                          });
     }
 
     ChainView& owner;
+    static constexpr int loopIndent = 26;
     const int index;
     Slot& slot;
+    bool lastInLoop = false;
     ToggleButton power;
     TextButton name, menu { "..." };
     Slider level;
@@ -150,11 +194,11 @@ void ChainView::resized()
 
 void ChainView::refresh()
 {
-    std::vector<Slot*> now;
+    std::vector<std::pair<Slot*, bool>> now;
 
     if (auto* chain = engine.getChain (section))
         for (auto& s : chain->slots)
-            now.push_back (s.get());
+            now.push_back ({ s.get(), s->inLoop });
 
     if (now != cached)
     {
@@ -163,7 +207,8 @@ void ChainView::refresh()
 
         for (int i = 0; i < (int) now.size(); ++i)
         {
-            auto* row = rows.add (new Row (*this, i, *now[(size_t) i]));
+            auto* row = rows.add (new Row (*this, i, *now[(size_t) i].first));
+            row->lastInLoop = i + 1 >= (int) now.size() || ! now[(size_t) i + 1].second;
             row->power.setColour (ToggleButton::tickColourId, accent);
             addAndMakeVisible (row);
         }
@@ -180,15 +225,42 @@ void ChainView::refresh()
     }
 }
 
+Array<PluginDescription> ChainView::effects() const
+{
+    Array<PluginDescription> types;
+
+    for (auto& t : engine.knownPlugins.getTypes())
+        if (! t.isInstrument && t.name != brand::productName)     // never host ourselves
+            types.add (t);
+
+    return types;
+}
+
+void ChainView::addToLoop (int index, Slot* slot, const PluginDescription& desc)
+{
+    auto* chain = engine.getChain (section);
+
+    if (chain == nullptr || ! isPositiveAndBelow (index, chain->size()) || chain->slots[(size_t) index].get() != slot)
+        return;
+
+    const auto name = slot->plugin->getName();
+    const auto error = engine.addToLoop (section, index, desc);
+
+    if (error.isNotEmpty())                 setStatus ("Could not add " + desc.name + ": " + error);
+    else if (slot->wetLink || slot->isSynth) setStatus (desc.name + " is in the FX loop of " + name + ".  Your guitar goes around it");
+    else                                    setStatus ("Now set " + name + " to 100% wet (mix up, or dry down): your guitar already goes around it");
+
+    refresh();
+}
+
 void ChainView::showAddMenu()
 {
-    Array<PluginDescription> types, synths;
+    const auto types = effects();
+    Array<PluginDescription> synths;
 
     for (auto& t : engine.knownPlugins.getTypes())
         if (t.isInstrument)
             synths.add (t);
-        else if (t.name != brand::productName)     // never host ourselves
-            types.add (t);
 
     if (types.isEmpty() && synths.isEmpty())
     {
@@ -243,12 +315,22 @@ void ChainView::handleMenu (int index, Slot* slot, int result)
 
     MidiMapping m;
     m.section = section;
-    m.index = index;
+    m.index = chain->numberOf (index);
 
     if (result == 1)        engine.openEditor (*slot);
     else if (result == 3)   engine.moveSlot (section, index, -1);
     else if (result == 4)   engine.moveSlot (section, index, 1);
     else if (result == 5)   engine.removeSlot (section, index);
+    else if (result == 8)
+    {
+        auto& owner = *chain->slots[(size_t) chain->ownerOf (index - 1)];
+        const auto name = owner.plugin->getName();
+        engine.setInLoop (section, index, true);
+
+        if (owner.wetLink == nullptr && ! owner.isSynth)
+            setStatus ("Now set " + name + " to 100% wet (mix up, or dry down): your guitar already goes around it");
+    }
+    else if (result == 9)   engine.setInLoop (section, index, false);
     else if (result >= 200000) engine.setWindowScale (*slot, (float) (result - 200000) / 100.0f);
     else if (result == 7)   engine.setHearsMic (*slot, ! slot->hearsMic);
     else if (result == 6)

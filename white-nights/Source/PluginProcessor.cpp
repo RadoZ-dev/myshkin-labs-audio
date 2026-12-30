@@ -57,7 +57,7 @@ void WhiteNightsProcessor::readSettings()
     settings.octDown = octDown->load();     settings.octUp = octUp->load();
     settings.tone = tone->load();           settings.drift = drift->load();
     settings.width = width->load();         settings.texture = texture->load();
-    settings.autoDb = autoDb->load();       settings.dry = dry->load();
+    settings.autoDb = autoDb->load();       settings.dry = fxLoop.wetOnly() ? 0.0f : dry->load();
     settings.wet = wet->load();
 }
 

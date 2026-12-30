@@ -3,6 +3,7 @@
 #include "Brand.h"
 #include "ProgramList.h"
 #include "SwitchLearn.h"
+#include "FxLoopLink.h"
 
 // What Myshkin Labs effects have in common: parameters, presets, footswitch / pedal learn, saved
 // state, the header and the knobs. A product describes itself with a Spec, renders audio, and lays
@@ -82,6 +83,7 @@ private:
 
 //==============================================================================
 class PluginBase : public AudioProcessor,
+                   private VST3ClientExtensions,
                    private Timer
 {
 public:
@@ -94,6 +96,11 @@ public:
     virtual void tapped (int /*switchIndex*/) {}        // audio thread: a non-state switch was pressed
     virtual void onTimer() {}                           // message thread, 60 Hz
     virtual void noteReceived (const MidiMessage&) {}   // audio thread: a note that isn't anybody's footswitch
+
+    // The knob for the guitar itself, in plugins that add their own sound to it: these can leave the guitar
+    // out when GuitaRack has given them an FX loop. render() must then do so, also when switched off.
+    virtual const char* guitarKnob() const { return nullptr; }
+    bool wetOnly() const                                { return fxLoop.wetOnly(); }
 
     const AudioBuffer<float>* side = nullptr;           // in render(): the sidechain, if it's connected
 
@@ -134,10 +141,22 @@ public:
     int getNumPrograms() override                       { return mysh::ProgramList::size; }
     int getCurrentProgram() override                    { return programs.current(); }
     void setCurrentProgram (int i) override             { programs.select (i); }
+    VST3ClientExtensions* getVST3ClientExtensions() override    { return this; }
     const String getProgramName (int i) override        { return programs.name (i); }
     void changeProgramName (int, const String&) override {}
     void getStateInformation (MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
+
+    int32_t queryIAudioProcessor (const Steinberg::TUID id, void** obj) override
+    {
+        if (guitarKnob() != nullptr)
+            return fxLoop.queryInterface (id, obj);
+
+        *obj = nullptr;
+        return Steinberg::kNoInterface;
+    }
+
+    fxloop::Link fxLoop;
 
 protected:
     // audio thread: press a switch from somewhere else (e.g. a pad). The button follows
@@ -279,6 +298,7 @@ private:
     ComboBox fsMode;
     std::unique_ptr<AudioProcessorValueTreeState::ComboBoxAttachment> fsAtt;
     Label statusLabel;
+    Knob* guitar = nullptr;
     OwnedArray<Component> owned;
     std::vector<std::unique_ptr<AudioProcessorValueTreeState::ButtonAttachment>> buttonAtts;
 

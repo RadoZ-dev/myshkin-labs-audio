@@ -9,4 +9,6 @@ Eight tuned strings, tubes or metal bars that nobody plucks: they start to sing 
 - **Decay** 0.1 to 30 s, **Brightness**, **Drift**, **Push** (how hard the guitar pushes them), **Spread**.
 - **HOLD:** they keep sounding and stop listening. **STRUM:** strikes all of them.
 
+**Effects on the strings only:** in GuitaRack, slot `...` > *FX loop*. The guitar goes around them; GUITAR has no function then.
+
 In GuitaRack put it in **Output**, so changing presets doesn't cut it off. Eight starter presets. See [MIDI in any DAW](../README.md#midi-in-any-daw).

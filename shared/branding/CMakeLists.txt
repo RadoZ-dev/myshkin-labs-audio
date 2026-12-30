@@ -15,5 +15,5 @@ set_target_properties(MyshkinBrandAssets PROPERTIES POSITION_INDEPENDENT_CODE ON
 
 add_library(MyshkinBrand INTERFACE)
 target_sources(MyshkinBrand INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/Brand.cpp)
-target_include_directories(MyshkinBrand INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(MyshkinBrand INTERFACE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../tempolink)
 target_link_libraries(MyshkinBrand INTERFACE MyshkinBrandAssets)
