@@ -27,6 +27,23 @@ int main()
         CHECK (std::abs (r.p.value (id::freq) - 246.94f) < 0.5f && ! r.p.engine.tuneArmed.load(), "...then tunes the tone to it (B3)");
     }
 
+    std::cout << "Note menu\n";
+    {
+        Rig<Demons> r; std::unique_ptr<AudioProcessorEditor> ed (r.p.createEditor()); auto* e = dynamic_cast<mysh::EditorBase*> (ed.get()); e->stopTimer();
+        ComboBox* box = nullptr; for (auto* c : ed->getChildren()) if (auto* b = dynamic_cast<ComboBox*> (c); b != nullptr && b->getTooltip().startsWith ("Choose the note")) box = b;
+        const auto show = [&] { e->timerCallback(); return box->getText(); };
+        CHECK (box != nullptr && box->getNumItems() == 0 + 87, "87 notes, C1 to D8"); CHECK (show() == "A3", "220 Hz shows as A3");
+        bool ok = true; for (int n = 24; n <= 110; ++n) { box->setSelectedId (n, sendNotificationSync); const double want = 440.0 * std::pow (2.0, (n - 69) / 12.0); ok &= std::abs (1200.0 * std::log2 (r.p.value (id::freq) / want)) < 0.6 && show() == MidiMessage::getMidiNoteName (n, true, true, 4); }
+        CHECK (ok, "every note sets its frequency (within 0.6 cent) and stays shown");
+        r.set (id::follow, 1); r.set (id::fine, 30); r.p.tapped (Demons::swTune); CHECK (show() == "Follows you" || box->getSelectedId() == 0, "nothing chosen while following");
+        box->setSelectedId (52, sendNotificationSync); r.set (id::mode, modeUp); r.set (id::mix, 1); r.set (id::tone, 18000); r.play (sine (440, 2.0)); r.p.timerCallback();
+        CHECK (r.p.value (id::follow) < 0.5f && r.p.value (id::fine) == 0.0f && show() == "E3" && r.amp (440 + 164.81, 1) > 0.45, "E3: FOLLOW off, FINE 0, TUNE cancelled, and you hear it");
+        r.set (id::freq, 226.0f); show(); CHECK (box->getSelectedId() == 0, "between notes: none shown");
+        r.p.presets.load ("02 Classic clang"); CHECK (show() == "D#4", "a preset's note is shown"); r.set (id::mode, modeShift); show(); CHECK (! box->isEnabled(), "off in SHIFT, which has no tone");
+        for (auto [w, h] : { std::pair (960, 640), std::pair (1100, 720), std::pair (2400, 1600) }) { ed->setSize (w, h); std::cout << "  info menu at " << w << ": " << box->getBounds().toString() << "\n"; }
+        r.set (id::mode, modeRing); r.set (id::freq, 164.81f); ed->setSize (960, 640); r.play (sine (196, 0.2)); show(); saveImage (*ed, "demons_small.png"); ed->setSize (1100, 720); show(); saveImage (*ed, "demons_note.png");
+    }
+
     std::cout << "Spiral stays under control\n";
     for (int mode = 0; mode < 5; ++mode)
     {

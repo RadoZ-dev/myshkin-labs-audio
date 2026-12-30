@@ -14,6 +14,7 @@ Ring modulator and frequency shifter in the spirit of the EHX Ring Thing, with a
 ## The tone
 
 - **Frequency:** 0.5 Hz (tremolo, phasing) to 5 kHz.
+- **Note menu** (under the big number): choose the note instead of looking for it with the knob, C1 to D8. It sets Frequency, puts Fine at 0 and turns FOLLOW off. If the knob is between two notes, it says *Choose a note*.
 - **TUNE:** press it, play one note, and the tone is tuned to that note.
 - **FOLLOW:** the tone follows every note at the **Interval** you set, so the clang stays in key. Single notes only. Try +12, +19 or 0 (an octave-up ghost).
 - **Wave, LFO, Touch:** rougher waves, wobble, and picking strength pushing the tone up or down.

@@ -4,16 +4,24 @@ namespace dmn
 {
 using namespace brand;
 
+static String noteName (int note)       { return MidiMessage::getMidiNoteName (note, true, true, 4); }
+static float noteToHz (int note)        { return 440.0f * std::exp2 ((float) (note - 69) / 12.0f); }
+static constexpr int lowestNote = 24, highestNote = 110;        // C1 to D8
+
+// the note a frequency is on, or 0 if it's between notes
+static int noteAt (float hz)
+{
+    const float n = 69.0f + 12.0f * std::log2 (jmax (0.01f, hz) / 440.0f);
+    const int note = roundToInt (n);
+    return note >= lowestNote && note <= highestNote && std::abs (n - (float) note) < 0.06f ? note : 0;
+}
+
 static String freqText (float hz, int)
 {
     auto t = mysh::Layout::hertz (hz, 0);
 
-    if (hz >= 27.0f && hz <= 4500.0f)           // name the note when it's close to one
-    {
-        const float n = 69.0f + 12.0f * std::log2 (hz / 440.0f);
-        if (std::abs (n - std::round (n)) < 0.06f)
-            t << "  " << MidiMessage::getMidiNoteName (roundToInt (n), true, true, 4);
-    }
+    if (const int note = noteAt (hz); note > 0)
+        t << "  " << noteName (note);
 
     return t;
 }
@@ -83,11 +91,20 @@ void Demons::render (AudioBuffer<float>& io, int numIn)
 void Demons::onTimer()
 {
     if (const float hz = engine.tunedHz.exchange (0.0f); hz > 0.0f)
-    {
-        setParameter (id::freq, hz);
-        setParameter (id::fine, 0.0f);
-        setParameter (id::follow, 0.0f);        // a fixed tone from now on
-    }
+        fixTone (hz);
+}
+
+void Demons::fixTone (float hz)
+{
+    setParameter (id::freq, hz);
+    setParameter (id::fine, 0.0f);
+    setParameter (id::follow, 0.0f);            // a fixed tone from now on
+}
+
+void Demons::chooseNote (int note)
+{
+    engine.tuneArmed = false;                   // or the next note you play would replace it
+    fixTone (noteToHz (note));
 }
 
 //==============================================================================
@@ -216,7 +233,7 @@ private:
 class DemonsEditor final : public mysh::EditorBase
 {
 public:
-    explicit DemonsEditor (Demons& p) : EditorBase (p), view (p)
+    explicit DemonsEditor (Demons& p) : EditorBase (p), demons (p), view (p)
     {
         addAndMakeVisible (view);
         on     = &addSwitch (Demons::swOn, "EFFECT", "On / off. A spiral rings out when you switch it off", colours::neon);
@@ -242,6 +259,23 @@ public:
                   &addKnob (id::mix, "MIX", b, "Guitar against effect"),
                   &addKnob (id::level, "LEVEL", b, "Volume of the effect") };
 
+        // the note menu shows and sets FREQUENCY; it isn't a parameter of its own
+        for (int octave = 1; octave <= 8; ++octave)
+        {
+            PopupMenu notes;
+            for (int note = 12 * (octave + 1); note < 12 * (octave + 2) && note <= highestNote; ++note)
+                notes.addItem (note, noteName (note));
+
+            const auto* strings = octave == 2 ? "   (E and A strings)" : octave == 3 ? "   (D, G and B strings)" : octave == 4 ? "   (high E string)" : "";
+            noteBox.getRootMenu()->addSubMenu ("Octave " + String (octave) + strings, notes);
+        }
+
+        noteBox.setTooltip ("Choose the note of the tone. Turns FOLLOW off and sets FINE to 0");
+        noteBox.setJustificationType (Justification::centred);
+        noteBox.onChange = [this, &p] { if (const int note = noteBox.getSelectedId(); note > 0) p.chooseNote (note); };
+        addAndMakeVisible (noteBox);
+        showNote();
+
         setResizable (true, true);
         setResizeLimits (960, 640, 2400, 1600);
         setSize (1100, 720);
@@ -264,11 +298,23 @@ public:
         mode->setBounds (c.removeFromBottom (40));
         c.removeFromBottom (6);
         view.setBounds (c);
+        noteBox.setBounds (c.withTrimmedLeft (roundToInt ((float) c.getWidth() * 0.62f)).removeFromBottom (roundToInt ((float) c.getHeight() * 0.10f) + 30)
+                            .removeFromTop (30).withSizeKeepingCentre (170, 30));
     }
 
-    void tick (float in) override       { view.update (in); }
+    void tick (float in) override       { view.update (in); showNote(); }
 
 private:
+    void showNote()
+    {
+        const bool following = demons.value (id::follow) > 0.5f, shift = roundToInt (demons.value (id::mode)) == modeShift;
+        noteBox.setEnabled (! shift);           // SHIFT has no tone
+        noteBox.setTextWhenNothingSelected (following ? "Follows you" : "Choose a note");
+        noteBox.setSelectedId (following ? 0 : noteAt (demons.value (id::freq)), dontSendNotification);
+    }
+
+    Demons& demons;
+    ComboBox noteBox;
     StormView view;
     mysh::LearnButton *on, *follow, *tune;
     mysh::ChoiceButtons *wave, *mode;

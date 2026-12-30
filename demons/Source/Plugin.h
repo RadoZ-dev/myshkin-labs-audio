@@ -25,10 +25,14 @@ public:
     void render (AudioBuffer<float>&, int numIn) override;
     void tapped (int index) override                                { if (index == swTune) engine.requestTune(); }
     void onTimer() override;
+    void chooseNote (int midiNote);         // from the note menu
     double getTailLengthSeconds() const override                    { return 6.0; }
     AudioProcessorEditor* createEditor() override;
 
     Engine engine;
+
+private:
+    void fixTone (float hz);
 };
 
 } // namespace dmn
