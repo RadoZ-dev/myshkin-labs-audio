@@ -74,7 +74,7 @@ be automated or put on a macro / quick control.
 - Tempo: BPM box or **Tap**. With StarLooper in the rack, its first loop sets the tempo – see below. (Ableton Link was removed in 0.4: to follow a DAW, use the plugin inside it.)
 - First launch imports the session from the old GuitarRack app.
 
-## FX loops: effects for one plugin's sound only (0.7)
+## FX loops: effects for one plugin's sound only (0.9)
 
 ```
 guitar ------------------------------------------(+)--> next plugin
@@ -83,7 +83,7 @@ guitar ------------------------------------------(+)--> next plugin
 
 Slot `...` > *FX loop: add an effect to this plugin's sound only*. The effects appear indented under the plugin. They hear only what that plugin makes; your guitar goes around them untouched and without extra latency.
 
-- **Our plugins that add a sound to the guitar** (Netochka, Aglaya, Brothers, Raskol, White Nights, The Grand Inquisitor, StarLooper) leave the guitar out by themselves while they have a loop: the GUITAR knob does nothing then, and neither a preset nor EFFECT off lets it in. They need the versions that came with GuitaRack 0.7 or newer.
+- **Our plugins that add a sound to the guitar** (Netochka, Aglaya, Brothers, Raskol, White Nights, The Grand Inquisitor, StarLooper) leave the guitar out by themselves while they have a loop: the GUITAR knob does nothing then, and neither a preset nor EFFECT off lets it in. They need the versions that came with GuitaRack 0.9 or newer.
 - **Other plugins:** set them to 100% wet (mix up, or dry down), or you'll hear the guitar twice.
 - **Synths** can have a loop too, e.g. a rotary speaker on an organ. The Double can't: it makes notes, not sound.
 - Switched off, the plugin is silent and the effects after it ring out.
@@ -113,6 +113,17 @@ StarLooper belongs in **Output**. If there are several, the first one with a loo
 In a DAW, set the track's input to the pair **1/2**. With only input 1 selected, many DAWs send the guitar to both sides, and GuitaRack will take it for the mic: leave **Mic out** off then.
 
 MIDI map: *Mic in the output on/off*, *Mic volume (pedal)*.
+
+## Recording (0.8)
+
+**Record** saves everything you hear, StarLooper's loops and the effects included, to one WAV file until you press it again. The microphone is on it if you hear it: through a loop, a plugin or **Mic out**. The button shows how long it's been going, the line at the bottom where the file is.
+
+- Files go to `Music\Myshkin Labs\Recordings`, named by date and time. **Session** > *Open the recordings folder* takes you there.
+- **Footswitch:** **Session** > *MIDI learn: start / stop recording*, then press the switch. Latching and momentary switches both work.
+- It records after the **Master** volume. In a DAW that's what GuitaRack sends to the track.
+- Stereo, 24 bit, at the sample rate you play at: about 1 GB an hour at 48 kHz. It goes on when you close the plugin's window, and stops by itself when the disk is almost full or the sample rate changes.
+- If the computer crashes, everything but the last seconds is in the file.
+- For the loops as separate files, use **EXPORT LOOPS** in StarLooper.
 
 ## Step sequencers (0.4)
 

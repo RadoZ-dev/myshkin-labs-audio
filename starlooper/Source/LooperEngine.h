@@ -99,6 +99,37 @@ public:
     // audio thread (footswitch parameters): handled at the start of the next process() call
     void postFromAudioThread (int track, Command);
 
+    // A copy of all loops, for exporting them while they play. The audio thread makes it, a bit per block:
+    // request, wait until it's ready, use it, release it. One user at a time, never the audio thread.
+    struct Snapshot
+    {
+        struct Loop
+        {
+            AudioBuffer<float> audio;
+            int    length = 0;          // 0 = no loop
+            int    start = 0;           // position to begin at, so that the loops fit together as they play
+            bool   reverse = false;
+            int    copied = 0;
+            uint32 version = 0;
+        };
+
+        std::array<Loop, numTracks> loops;
+        double bpm = 0.0, sampleRate = 48000.0;
+        int    seamFade = 96;
+    };
+
+    void requestSnapshot();                                 // allocates
+    bool snapshotReady() const              { return snapPhase.load (std::memory_order_acquire) == snapReady; }
+    const Snapshot& getSnapshot() const     { return snap; }
+    void releaseSnapshot();
+    void cancelSnapshot();                                  // no audio came: forget the request
+
+    // the short fade in and out where a loop's ends meet
+    static float seamGain (int pos, int length, int fade)
+    {
+        return jmin (1.0f, (float) jmin (pos, length - 1 - pos) / (float) fade + 0.02f);
+    }
+
     std::array<TrackStatus, numTracks> status;
     std::atomic<float> bpm { 0.0f };            // tempo in use (0 = none yet)
     std::atomic<int>   bpmSource { 0 };         // 0 none, 1 host, 2 from first loop, 3 manual
@@ -135,6 +166,8 @@ private:
         bool   undoValid = false, redoValid = false;
         bool   copying = false;
         int    copyStart = 0, copyDir = 1, copied = 0;
+
+        uint32 version = 0;         // changes when the loop is replaced: recorded, cleared, undone
     };
 
     struct Cmd { int track; Command cmd; };
@@ -160,6 +193,9 @@ private:
     void allStartStop (const Settings&, int64 t);
     void onLoopWrap (int k, const Settings&, int64 t);
 
+    void beginSnapshotOf (int k, const Settings&);
+    void continueSnapshot (const Settings&, int blockSize);
+
     double gridUnit (const Settings&) const;
     int64 downbeat (int k, const Settings&) const;
     bool  onGrid (int k, const Settings&) const;
@@ -184,6 +220,10 @@ private:
     int   chainIndex = -1;
     float autoRecLin = 0.0f;
     int   seamFade = 96;
+
+    enum { snapIdle = 0, snapRequested, snapCopying, snapReady };
+    std::atomic<int> snapPhase { snapIdle };
+    Snapshot snap;
 
     AbstractFifo fifo { 256 };
     std::array<Cmd, 256> cmds;

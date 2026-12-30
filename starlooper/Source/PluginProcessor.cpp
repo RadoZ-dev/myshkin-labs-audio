@@ -322,6 +322,17 @@ void StarLooperProcessor::timerCallback()
         ++presetChanged;
 }
 
+File StarLooperProcessor::exportFolder() const
+{
+    const auto path = params.state.getProperty ("exportFolder").toString();
+    return File::isAbsolutePath (path) ? File (path) : LoopExporter::defaultFolder();
+}
+
+void StarLooperProcessor::setExportFolder (const File& f)
+{
+    params.state.setProperty ("exportFolder", f.getFullPathName(), nullptr);
+}
+
 AudioProcessorEditor* StarLooperProcessor::createEditor()
 {
     return new StarLooperEditor (*this);

@@ -70,6 +70,8 @@ private:
     std::unique_ptr<FileChooser> chooser;
 
     TextButton audioBtn { "Audio / MIDI" }, pluginsBtn { "Plugins" }, midiBtn { "MIDI map" }, sessionBtn { "Session" };
+    TextButton recBtn { "Record" };
+    uint32 lastRecMessage = 0;
     TextButton micBtn { "Mic out" };
     Slider micGain;
     float micMeter = 0.0f;

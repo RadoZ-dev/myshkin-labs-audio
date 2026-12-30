@@ -481,6 +481,11 @@ StarLooperEditor::StarLooperEditor (StarLooperProcessor& p)
     allButton.setTooltip ("Stop everything / start all loops again from the top.  Hold: clear all loops.  Right-click: assign a footswitch");
     addAndMakeVisible (allButton);
 
+    exportButton.setTooltip ("Save every loop as a WAV file of its own. They keep playing meanwhile");
+    exportButton.onClick = [this] { showExportMenu(); };
+    addAndMakeVisible (exportButton);
+    lastExport = proc.exporter.finished.load();
+
     refreshPresets();
     lastPresetChange = proc.presetChanged.load();
 
@@ -511,6 +516,83 @@ void StarLooperEditor::showMidiMenu (int action, Component& target)
                          if (r == 1) proc.learn (action);
                          if (r == 2) proc.clearMapping (action);
                      });
+}
+
+void StarLooperEditor::showExportMenu()
+{
+    const auto folder = proc.exportFolder();
+
+    PopupMenu m;
+    m.addSectionHeader ("One WAV file per loop, in a new folder with the date and time");
+    m.addItem (1, "Export to " + folder.getFullPathName());
+    m.addItem (2, "Export somewhere else...");
+    m.addSeparator();
+    m.addItem (3, "Open the folder with the exported loops", folder.isDirectory());
+
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (&exportButton),
+                     [safe = Component::SafePointer<StarLooperEditor> (this), folder] (int r)
+    {
+        if (safe == nullptr)
+            return;
+
+        if (r == 1)
+        {
+            safe->proc.exporter.start (folder);
+        }
+        else if (r == 2)
+        {
+            safe->chooser = std::make_unique<FileChooser> ("Where should the loops go?",
+                                                           folder.isDirectory() ? folder : File::getSpecialLocation (File::userMusicDirectory));
+            safe->chooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectDirectories,
+                                        [safe] (const FileChooser& fc)
+            {
+                if (safe == nullptr || fc.getResult() == File())
+                    return;
+
+                safe->proc.setExportFolder (fc.getResult());
+                safe->proc.exporter.start (fc.getResult());
+            });
+        }
+        else if (r == 3)
+        {
+            folder.startAsProcess();
+        }
+    });
+}
+
+void StarLooperEditor::updateExportButton()
+{
+    const auto now = Time::getMillisecondCounter();
+
+    if (const auto f = proc.exporter.finished.load(); f != lastExport)
+    {
+        lastExport = f;
+        const auto r = proc.exporter.lastResult();
+
+        if (r.error.isEmpty())
+        {
+            exportedAt = now;
+            exportButton.setButtonText (r.files == 1 ? String ("1 LOOP SAVED") : String (r.files) + " LOOPS SAVED");
+        }
+        else
+        {
+            AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Export loops", r.error, {}, this);
+        }
+    }
+
+    bool any = false;
+
+    for (auto& st : proc.engine.status)
+    {
+        const auto s = (State) st.state.load();
+        any = any || s == State::playing || s == State::overdubbing || s == State::stopped || s == State::waiting;
+    }
+
+    const bool busy = proc.exporter.isBusy(), justSaved = exportedAt != 0 && now - exportedAt < 4000;
+    exportButton.setEnabled (any && ! busy);
+
+    if (busy)               exportButton.setButtonText ("EXPORTING...");
+    else if (! justSaved)   exportButton.setButtonText ("EXPORT LOOPS");
 }
 
 void StarLooperEditor::refreshPresets()
@@ -571,6 +653,7 @@ void StarLooperEditor::timerCallback()
         allButton.setButtonText ("ALL START / STOP");
 
     holdTime.setEnabled (holdClear.getToggleState());
+    updateExportButton();
 
     allButton.repaint();
 }
@@ -661,16 +744,18 @@ void StarLooperEditor::resized()
 
     r.removeFromTop (6);
     row = r.removeFromTop (34);
-    fsMode.setBounds (row.removeFromRight (250).reduced (0, 3));
+    fsMode.setBounds (row.removeFromRight (215).reduced (0, 3));
     row.removeFromRight (10);
-    tempoSrc.setBounds (row.removeFromRight (240).reduced (0, 3));
+    tempoSrc.setBounds (row.removeFromRight (190).reduced (0, 3));
     row.removeFromRight (20);
-    meterArea = row.removeFromRight (160).reduced (0, 12);
+    meterArea = row.removeFromRight (100).reduced (0, 12);
     row.removeFromRight (34);                       // room for the meter's "IN" label
     holdTime.setBounds (row.removeFromRight (96).reduced (0, 7));
     row.removeFromRight (4);
     holdClear.setBounds (row.removeFromRight (150));
     row.removeFromRight (12);
+    exportButton.setBounds (row.removeFromRight (124));
+    row.removeFromRight (8);
     allButton.setBounds (row.removeFromLeft (jmin (420, row.getWidth())));
 
     r.removeFromTop (22);

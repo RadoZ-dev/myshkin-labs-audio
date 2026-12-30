@@ -383,6 +383,7 @@ public:
         targetBox.addItem ("Restart the sequencers",  1 + MidiMapping::seqRestart);
         targetBox.addItem ("Mic in the output on/off", 1 + MidiMapping::micOnOff);
         targetBox.addItem ("Mic volume (pedal)",      1 + MidiMapping::micVolume);
+        targetBox.addItem ("Recording start / stop",  1 + MidiMapping::record);
         targetBox.setSelectedId (1 + MidiMapping::slotBypass, dontSendNotification);
         targetBox.onChange = [this] { updateControls (true); };
         addAndMakeVisible (targetBox);
@@ -554,6 +555,18 @@ MainComponent::MainComponent (Engine& e)
     midiBtn.onClick    = [this] { showMidiMap(); };
     sessionBtn.onClick = [this] { showSessionMenu(); };
     sessionBtn.setTooltip ("Save or open a session file (e.g. one per gig type). Inside a DAW, the project also saves everything.");
+
+    recBtn.setColour (TextButton::buttonOnColourId, red.withAlpha (0.55f));
+    recBtn.setColour (TextButton::textColourOnId, text);
+    recBtn.setTooltip ("Record everything you hear (with the loops, effects and Master volume) to a WAV file.\n"
+                       "To find the files or use a footswitch: Session menu");
+    recBtn.onClick = [this]
+    {
+        if (engine.recorder.isRecording())  engine.recorder.stop();
+        else                                engine.recorder.start (engine.getSampleRate());
+    };
+    addAndMakeVisible (recBtn);
+    lastRecMessage = engine.recorder.messageCount.load();
 
     micBtn.setClickingTogglesState (true);
     micBtn.setColour (TextButton::buttonOnColourId, amber.withAlpha (0.4f));
@@ -810,14 +823,15 @@ void MainComponent::resized()
 
     if (audioBtn.isVisible())
     {
-        audioBtn.setBounds (top.removeFromLeft (110));
+        audioBtn.setBounds (top.removeFromLeft (100));
         top.removeFromLeft (6);
     }
 
-    pluginsBtn.setBounds (top.removeFromLeft (80));   top.removeFromLeft (6);
-    midiBtn.setBounds (top.removeFromLeft (90));      top.removeFromLeft (6);
-    sessionBtn.setBounds (top.removeFromLeft (84));   top.removeFromLeft (14);
-    seqBtn.setBounds (top.removeFromLeft (100));      top.removeFromLeft (14);
+    pluginsBtn.setBounds (top.removeFromLeft (70));   top.removeFromLeft (6);
+    midiBtn.setBounds (top.removeFromLeft (80));      top.removeFromLeft (6);
+    sessionBtn.setBounds (top.removeFromLeft (74));   top.removeFromLeft (10);
+    recBtn.setBounds (top.removeFromLeft (100));      top.removeFromLeft (10);
+    seqBtn.setBounds (top.removeFromLeft (94));       top.removeFromLeft (10);
     micBtn.setBounds (top.removeFromLeft (76));       top.removeFromLeft (4);
     micGain.setBounds (top.removeFromLeft (90));      top.removeFromLeft (6);
     micMeterArea = top.removeFromLeft (46).reduced (0, 9);
@@ -891,6 +905,20 @@ void MainComponent::timerCallback()
     repaint (micMeterArea.expanded (2));
     repaint (inMeterArea.expanded (2));
     repaint (outMeterArea.expanded (2));
+
+    // ---- recorder --------------------------------------------------------------------------
+    const bool rec = engine.recorder.isRecording();
+    const int secs = (int) engine.recorder.seconds();
+    recBtn.setToggleState (rec, dontSendNotification);
+    recBtn.setButtonText (! rec ? String ("Record")
+                                : "REC " + (secs >= 3600 ? String (secs / 3600) + ":" + String (secs / 60 % 60).paddedLeft ('0', 2)
+                                                         : String (secs / 60)) + ":" + String (secs % 60).paddedLeft ('0', 2));
+
+    if (const auto n = engine.recorder.messageCount.load(); n != lastRecMessage)
+    {
+        lastRecMessage = n;
+        setStatus (engine.recorder.message());
+    }
 
     // ---- tempo ----------------------------------------------------------------------------
     const bool fromHost = engine.tempoFromHost.load();
@@ -996,6 +1024,9 @@ void MainComponent::showSessionMenu()
     m.addItem (1, "Save session as...");
     m.addItem (2, "Open session...");
     m.addSeparator();
+    m.addItem (4, "Open the recordings folder");
+    m.addItem (5, "MIDI learn: start / stop recording");
+    m.addSeparator();
     m.addItem (3, "Import old GuitarRack app session", Engine::legacySessionFile().existsAsFile());
 
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (&sessionBtn),
@@ -1014,6 +1045,22 @@ void MainComponent::showSessionMenu()
             if (! warnings.isEmpty())
                 self.showWarnings (warnings);
 
+            return;
+        }
+
+        if (result == 4)
+        {
+            self.engine.recorder.folder.createDirectory();
+            self.engine.recorder.folder.startAsProcess();
+            return;
+        }
+
+        if (result == 5)
+        {
+            MidiMapping map;
+            map.target = MidiMapping::record;
+            self.engine.beginLearn (map);
+            self.setStatus (learnPrompt);
             return;
         }
 

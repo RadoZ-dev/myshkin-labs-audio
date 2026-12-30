@@ -458,6 +458,89 @@ int main()
         auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
         File::getSpecialLocation (File::tempDirectory).getChildFile ("starlooper.png").deleteFile();
         FileOutputStream os (File::getSpecialLocation (File::tempDirectory).getChildFile ("starlooper.png")); PNGImageFormat().writeImageToStream (img, os);
+
+        auto* sle = dynamic_cast<StarLooperEditor*> (ed.get());
+        CHECK (sle->exportButton.isEnabled(), "EXPORT LOOPS available when there are loops");
+        ed->setSize (1100, 700); img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+        const auto small = File::getSpecialLocation (File::tempDirectory).getChildFile ("starlooper-small.png"); small.deleteFile(); FileOutputStream os2 (small); PNGImageFormat().writeImageToStream (img, os2);
+        for (int k = 0; k < numTracks; ++k) p.engine.post (k, cmdClear);
+        block(); sle->timerCallback(); CHECK (! sle->exportButton.isEnabled(), "...and not without");
+    }
+
+    std::cout << "Exporting the loops\n";
+    {
+        const auto base = File::createTempFile ({}).getSiblingFile ("starlooper-export-test"); base.deleteRecursively();
+        auto read = [] (const File& f, AudioBuffer<float>& into, double* rate = nullptr)
+        {
+            AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<AudioFormatReader> r (fm.createReaderFor (f));
+            if (r == nullptr) return false;
+            into.setSize ((int) r->numChannels, (int) r->lengthInSamples); r->read (&into, 0, into.getNumSamples(), 0, true, true);
+            if (rate != nullptr) *rate = r->sampleRate;
+            return r->numChannels == 2 && r->usesFloatingPointData;
+        };
+        // keeps the audio running, as a sound card would, until the exporter is done
+        auto exportNow = [&] (LoopExporter& ex, Rig& r, std::function<void (int)> during = {})
+        {
+            ex.start (base); int i = 0;
+            while (ex.isBusy()) { if (during) during (i); r.run (BS); ++i; Thread::sleep (1); }
+            return ex.lastResult();
+        };
+
+        // loop 1: 2 s. Loop 2: 4 s, begun halfway loop 1, a bit late. Loop 3: 2 s, backwards
+        Rig r; r.in = sig;
+        auto rec = [&] (int k, int64 len) { r.press (k, cmdRecPlay); r.run (len); r.press (k, cmdRecPlay); r.run (BS); };
+        rec (0, 96000);
+        r.s.track[1].quantize = r.s.track[2].quantize = false; r.s.track[1].measure = r.s.track[2].measure = measFree;
+        r.run (96000 - BS + 48000 + 2048); rec (1, 192000);
+        r.run (5120); r.s.track[2].reverse = true; rec (2, 96000);
+        r.press (0, cmdRecPlay); r.run (96256); r.press (0, cmdRecPlay); r.run (BS);      // an overdub on loop 1
+        r.in = [] (int64) { return 0.0f; };
+
+        LoopExporter ex (r.e);
+        auto res = exportNow (ex, r);
+        CHECK (res.error.isEmpty() && res.files == 3 && res.folder.getNumberOfChildFiles (File::findFiles) == 3, "three loops, three files  (" + res.error.toStdString() + ")");
+        AudioBuffer<float> f[3]; double rate = 0; bool readable = true;
+        for (int k = 0; k < 3; ++k) readable &= read (res.folder.getChildFile ("Loop " + String (k + 1) + " - 120 BPM.wav"), f[k], &rate);
+        CHECK (readable && rate == SR, "named by loop and tempo, stereo, floating point, 48 kHz");
+        CHECK (f[0].getNumSamples() == r.e.getLength (0) && f[1].getNumSamples() == r.e.getLength (1) && f[2].getNumSamples() == r.e.getLength (2), "exactly as long as the loops");
+        CHECK (r.e.snap.loops[0].audio.getNumSamples() == 0 && r.e.snapPhase.load() == Engine::snapIdle, "memory given back");
+
+        // the files side by side in a DAW = what ALL START plays
+        r.press (-1, cmdAllStartStop); r.run (4800); r.press (-1, cmdAllStartStop); r.run (9 * 48000);
+        float worst = 0, loudest = 0;
+        for (int i = 1024; i < 8 * 48000; ++i)
+        {
+            float sum = 0; for (auto& x : f) sum += x.getSample (0, i % x.getNumSamples());
+            worst = jmax (worst, std::abs (sum - r.outL[(size_t) i])); loudest = jmax (loudest, std::abs (sum));
+        }
+        CHECK (worst < 1e-4f && loudest > 0.3f, "files played together from the start = ALL START  (difference " + std::to_string (worst) + ")");
+
+        // Level at zero doesn't silence a file, and nothing is cut off above 0 dB
+        r.s.track[0].level = 0.0f; r.T (0).buf.applyGain (8.0f); res = exportNow (ex, r); read (res.folder.getChildFile ("Loop 1 - 120 BPM.wav"), f[0]);
+        CHECK (f[0].getMagnitude (0, f[0].getNumSamples()) > 1.5f, "Level doesn't matter, overs are kept");
+        CHECK (res.folder.getParentDirectory() == base && base.getNumberOfChildFiles (File::findDirectories) == 2, "every export gets a folder of its own");
+
+        // loops replaced while they're being copied: whole old or whole new, never a mix
+        for (int k = 0; k < 3; ++k) r.press (k, cmdClear);
+        r.run (BS); r.s.track[2].reverse = false; r.s.track[0].level = 1.0f; r.in = [] (int64) { return 0.25f; };
+        r.press (0, cmdRecPlay); r.run (50 * 48000); r.press (0, cmdRecPlay); r.run (BS);
+        r.press (0, cmdRecPlay); r.run (51 * 48000); r.press (0, cmdRecPlay); r.run (BS);       // overdub: 0.5
+        r.e.requestSnapshot(); r.run (10 * BS); CHECK (! r.e.snapshotReady(), "a long loop takes several blocks");
+        r.press (0, cmdUndo); int blocks = 0; while (! r.e.snapshotReady() && blocks < 1000) { r.run (BS); ++blocks; }
+        { AudioBuffer<float> x; LoopExporter::render (r.e.getSnapshot(), 0, x); bool same = true; for (int i = 200; i < x.getNumSamples() - 200; ++i) same &= x.getSample (0, i) == 0.25f; CHECK (same && blocks < 60, "UNDO meanwhile: the loop as it is after the undo"); }
+        r.e.releaseSnapshot();
+        r.e.requestSnapshot(); r.run (10 * BS); r.press (0, cmdClear); r.run (BS);
+        CHECK (r.e.snapshotReady() && r.e.getSnapshot().loops[0].length == 0, "CLEAR meanwhile: nothing left of it"); r.e.releaseSnapshot();
+        res = exportNow (ex, r); CHECK (res.files == 0 && res.error.isNotEmpty(), "no loops: says so");
+
+        ex.start (base); while (ex.isBusy()) Thread::sleep (5);
+        CHECK (ex.lastResult().error.contains ("any audio") && r.e.snapPhase.load() == Engine::snapIdle, "no audio running: says so, and can be tried again");
+        base.deleteRecursively();
+
+        StarLooperProcessor p; CHECK (p.exportFolder() == LoopExporter::defaultFolder(), "default folder");
+        p.setExportFolder (base); MemoryBlock mb; p.getStateInformation (mb);
+        StarLooperProcessor p2; p2.setStateInformation (mb.getData(), (int) mb.getSize()); CHECK (p2.exportFolder() == base, "the chosen folder is saved with the project");
     }
 
     std::cout << (failures == 0 ? "ALL PASSED\n" : "FAILURES: " + std::to_string (failures) + "\n");

@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "StepSequencer.h"
+#include "SessionRecorder.h"
 #include "TempoLink.h"
 #include "FxLoopLink.h"
 
@@ -122,10 +123,11 @@ struct MidiMapping
         slotLevel,      // synth volume
         seqOnOff,       // index = sequencer of the current preset
         seqRestart,
-        micOnOff, micVolume     // Keep new targets at the end: saved sessions store the number
+        micOnOff, micVolume,
+        record                  // Keep new targets at the end: saved sessions store the number
     };
 
-    bool isSwitch() const   { return target <= slotBypass || target == tapTempo || (target >= seqOnOff && target <= micOnOff); }
+    bool isSwitch() const   { return target <= slotBypass || target == tapTempo || (target >= seqOnOff && target <= micOnOff) || target == record; }
 
     int  cc = -1;
     int  target = slotBypass;
@@ -234,6 +236,8 @@ public:
     std::atomic<double> bpm { 120.0 };              // current tempo, for display
     std::atomic<double> requestedBpm { -1.0 };      // set by UI / tap, applied by audio thread
     std::atomic<double> beatNow { 0.0 };            // for the beat light
+
+    SessionRecorder recorder;                       // the wrapper's timer calls its service()
 
     // ---- audio (called by the wrapper) ------------------------------------------
     void prepare (double sampleRate, int maxBlockSize);

@@ -1,4 +1,4 @@
-# StarLooper 0.2 — Myshkin Labs
+# StarLooper 0.3 — Myshkin Labs
 
 Three-track looper (RC-600 style, no effects) as a **VST3 plugin** for Ableton and a **standalone app** for gigs without a laptop DAW.
 
@@ -66,6 +66,16 @@ The tempo is worked out from the length of the first loop: 1, 2 or 4 beats, or 1
 Presets save **settings only** (modes, inputs, lengths, reverse, levels…), never audio. You can switch presets mid-song and your loops keep playing.
 The `<` / `>` buttons step through presets. Presets are stored in `%APPDATA%\Myshkin Labs\StarLooper\Presets\*.slpreset`. Five starter presets are created on first run.
 
+## Exporting the loops (0.3)
+
+**EXPORT LOOPS** saves every loop as a WAV file of its own, e.g. `Loop 1 - 100 BPM.wav`. They keep playing meanwhile. Each export gets a new folder with the date and time in `Music\Myshkin Labs\StarLooper loops`; *Export somewhere else...* picks another place, which is then saved with the project.
+
+- **They fit together.** Put all files at the same spot in your DAW, set its tempo to the one in the file name and repeat each as often as you like: they sound as after ALL START, with the longest loop from its top. A loop that was recorded halfway another one therefore begins somewhere in its middle. With **Loop sync** off, in Serial and Chain mode and for one-shots, a file begins at the loop's own top.
+- **What's in them:** the loop with all its overdubs, in the direction you hear (Reverse). Level, Pan and Loops volume are left out, so a loop that's turned down is still complete.
+- Stereo, 32-bit floating point, at the sample rate you play at.
+- The tempo in the name is StarLooper's own (see *Tempo* above): for a first loop of 3 or 6 bars it's wrong, the length of the files isn't.
+- StarLooper has to be running: not bypassed, and with the audio device on.
+
 ## Footswitches (MP-100)
 
 - **Right-click any footswitch button** (REC/PLAY, STOP, UNDO, CLEAR, ALL START/STOP, `<`, `>`) › *Learn*, then press the switch. A green dot means the button is mapped. This works in the standalone app and in Ableton (in Ableton, the MIDI track must send to StarLooper).
@@ -75,9 +85,9 @@ The `<` / `>` buttons step through presets. Presets are stored in `%APPDATA%\Mys
 - The MIDI map is saved with the Ableton set / standalone state.
 - **Inside GuitaRack** (0.6 or newer to follow the loop's tempo): GuitaRack passes on every MIDI message it doesn't use itself. Use **CCs** for StarLooper's switches: Program Changes that match a GuitaRack preset switch GuitaRack, and CCs mapped in GuitaRack stay with GuitaRack. Put StarLooper in GuitaRack's **output section**: plugins inside a preset are swapped out when you change preset.
 
-## Limits in 0.2
+## Limits in 0.3
 
-- Max 60 s per loop (at 48 kHz). Loop audio is not saved with the project yet.
+- Max 60 s per loop (at 48 kHz). Loop audio is not saved with the project yet: export the loops you want to keep.
 - One undo level per loop.
 - Tested on Linux (engine tests + pluginval strictness 8). Not yet tried on Windows or in Ableton.
 - Built with JUCE, licensed AGPLv3 (see the repo LICENSE).
