@@ -677,7 +677,7 @@ void SequencerPanel::showAssignMenu()
     struct Item { int section, uid, param; };
     std::vector<Item> items;
 
-    for (int sec = secInput; sec <= secOutput; ++sec)
+    for (int sec = secInput; sec < numSections; ++sec)
         if (auto* c = engine.getChain (sec))
             for (auto& s : c->slots)
             {
@@ -707,7 +707,7 @@ void SequencerPanel::beginTouch()
 {
     watched.clear();
 
-    for (int sec = secInput; sec <= secOutput; ++sec)
+    for (int sec = secInput; sec < numSections; ++sec)
         if (auto* c = engine.getChain (sec))
             for (auto& s : c->slots)
             {

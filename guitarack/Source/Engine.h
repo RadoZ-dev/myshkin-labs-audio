@@ -10,7 +10,8 @@ namespace rack
 using namespace juce;
 
 // Sections of the rig. The middle section has two chains (A and B).
-enum SectionId { secInput = 0, secMidA = 1, secMidB = 2, secOutput = 3 };
+// The mic section is a line of its own: input 2 and whatever is put on it, on their way to the sidechains.
+enum SectionId { secInput = 0, secMidA = 1, secMidB = 2, secOutput = 3, secMic = 4, numSections };     // saved as numbers
 enum ChainMode { modeSingle = 0, modeParallel = 1, modeAB = 2 };
 
 //==============================================================================
@@ -35,7 +36,7 @@ struct MidiBus
     MidiBuffer notes;           // made by plugins (guitar-to-MIDI): goes to the synths after them
     MidiBuffer scratch;
     const HeldNotes* upstream = nullptr;    // notes already sounding when a synth is switched on
-    const float* mic = nullptr; // input 2, for plugins with a sidechain input
+    const float* mic = nullptr; // the mic line, for plugins with a sidechain input
     int rigClock = tempolink::ownClock;     // who sets the tempo, for StarLooper
     double loopBpm = 0.0, loopBeat = 0.0;   // StarLooper's answer: its clock at the end of this block (0 = no loop)
     uint32 panic = 0;           // changes => synths let go of everything
@@ -214,13 +215,13 @@ public:
 
     // ---- model: only the message thread changes structure, always under `lock`
     CriticalSection lock;
-    Chain inputChain, outputChain;
+    Chain inputChain, outputChain, micChain;
     std::vector<std::unique_ptr<Preset>> presets;
     std::vector<MidiMapping> mappings;
 
     std::atomic<int>   currentPreset { 0 }, pendingPreset { 0 };
     std::atomic<float> inputGainDb { 0.0f }, masterDb { 0.0f };
-    // input 2 is a line of its own: it never goes through the guitar chains
+    // input 2 is a line of its own: it goes through the mic section, never through the guitar chains
     std::atomic<float> micGainDb { 0.0f }, micLevel { 0.0f };
     std::atomic<bool>  micToOutput { false };       // off: only the plugins with a sidechain hear it
     std::atomic<float> inLevel { 0.0f }, outLevel { 0.0f };
@@ -331,7 +332,7 @@ private:
     std::atomic<bool> prepared { false };
 
     // audio-thread state
-    AudioBuffer<float> mainBuf, sideBuf, micBuf;
+    AudioBuffer<float> mainBuf, sideBuf, micBuf, micLine;       // micBuf: mono, what the sidechains get
     float lastMicGain = 1.0f, lastMicOut = 0.0f;
     MidiBuffer forwardMidi;                     // MIDI GuitaRack doesn't use goes on to the hosted plugins
     MidiBus bus;

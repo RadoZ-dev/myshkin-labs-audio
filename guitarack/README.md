@@ -103,6 +103,7 @@ StarLooper belongs in **Output**. If there are several, the first one with a loo
 
 - **Input 1 is the guitar.** It goes through the chains, in the centre.
 - **Input 2 is the microphone.** It has its own volume and never goes through the guitar effects.
+- **Mic & tape** (0.12), under *Input*, is for plugins on that line: see below.
 
 **Mic out** lets you hear the microphone directly, after all the effects. When it's off, only plugins that listen to the mic get it, through their sidechain input:
 
@@ -113,7 +114,23 @@ StarLooper belongs in **Output**. If there are several, the first one with a loo
 
 In a DAW, set the track's input to the pair **1/2**. With only input 1 selected, many DAWs send the guitar to both sides, and GuitaRack will take it for the mic: leave **Mic out** off then.
 
-MIDI map: *Mic in the output on/off*, *Mic volume (pedal)*.
+MIDI map: *Mic & tape in the output on/off*, *Mic volume (pedal)*.
+
+### Mic & tape (0.12)
+
+Plugins in this section process the microphone, or add something to it, before The Grand Inquisitor, StarLooper and Sonya hear it. It's always on: presets don't change it.
+
+**Any recording through the vocoder:**
+
+1. **Mic & tape** > *Add plugin* > **Thumbelina Tape Player**, and add your recordings to it.
+2. The Grand Inquisitor goes in a chain or in **Output**, as with a microphone.
+3. Press **PLAY** in Thumbelina and play some chords.
+
+- You hear only the vocoder. For the recording itself too, switch on **Mic out**: it sends the whole line to the output, microphone included.
+- Tape without the microphone: turn Thumbelina's **INPUT** down. It works without anything in input 2 as well.
+- An EQ or a compressor for your voice also belongs here.
+- The meter next to the mic volume shows the line after these plugins. The sidechains get it in mono.
+- Sessions saved with 0.12 open in older versions without this section.
 
 ## Recording (0.8)
 

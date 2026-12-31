@@ -381,14 +381,14 @@ public:
         targetBox.addItem ("Tap tempo",               1 + MidiMapping::tapTempo);
         targetBox.addItem ("Sequencer on/off...",     1 + MidiMapping::seqOnOff);
         targetBox.addItem ("Restart the sequencers",  1 + MidiMapping::seqRestart);
-        targetBox.addItem ("Mic in the output on/off", 1 + MidiMapping::micOnOff);
+        targetBox.addItem ("Mic & tape in the output on/off", 1 + MidiMapping::micOnOff);
         targetBox.addItem ("Mic volume (pedal)",      1 + MidiMapping::micVolume);
         targetBox.addItem ("Recording start / stop",  1 + MidiMapping::record);
         targetBox.setSelectedId (1 + MidiMapping::slotBypass, dontSendNotification);
         targetBox.onChange = [this] { updateControls (true); };
         addAndMakeVisible (targetBox);
 
-        for (int s = secInput; s <= secOutput; ++s)
+        for (int s = secInput; s < numSections; ++s)
             sectionBox.addItem (Engine::sectionName (s), s + 1);
 
         sectionBox.setSelectedId (secMidA + 1, dontSendNotification);
@@ -535,6 +535,7 @@ MainComponent::MainComponent (Engine& e)
       aView      (e, secMidA,   [this] (const String& s) { setStatus (s); }),
       bView      (e, secMidB,   [this] (const String& s) { setStatus (s); }),
       outputView (e, secOutput, [this] (const String& s) { setStatus (s); }),
+      micView    (e, secMic,    [this] (const String& s) { setStatus (s); }),
       seqPanel   (e, [this] (const String& s) { setStatus (s); })
 {
     using namespace brand::colours;
@@ -545,6 +546,7 @@ MainComponent::MainComponent (Engine& e)
     aView.setAccent (royal);
     bView.setAccent (purple);
     outputView.setAccent (neon);
+    micView.setAccent (amber);
 
     for (auto* b : { &audioBtn, &pluginsBtn, &midiBtn, &sessionBtn, &newBtn, &dupBtn, &renBtn, &delBtn, &upBtn, &downBtn, &abBtn })
         addAndMakeVisible (b);
@@ -571,7 +573,7 @@ MainComponent::MainComponent (Engine& e)
     micBtn.setClickingTogglesState (true);
     micBtn.setColour (TextButton::buttonOnColourId, amber.withAlpha (0.4f));
     micBtn.setColour (TextButton::textColourOnId, text);
-    micBtn.setTooltip ("Input 2 is the microphone. It never goes through the guitar effects.\n"
+    micBtn.setTooltip ("Input 2 is the microphone. With what's in \"Mic & tape\", it never goes through the guitar effects.\n"
                        "On: you hear it directly.  Off: only plugins that listen to it do (The Grand Inquisitor, StarLooper)");
     micBtn.onClick = [this] { engine.micToOutput = micBtn.getToggleState(); };
     addAndMakeVisible (micBtn);
@@ -685,7 +687,7 @@ MainComponent::MainComponent (Engine& e)
     upBtn.setTooltip ("Move preset earlier (changes its Program Change number)");
     downBtn.setTooltip ("Move preset later (changes its Program Change number)");
 
-    for (auto* v : { &inputView, &aView, &bView, &outputView })
+    for (auto* v : { &inputView, &aView, &bView, &outputView, &micView })
         addAndMakeVisible (v);
 
     setSize (1240, 760);
@@ -853,7 +855,11 @@ void MainComponent::resized()
 
     // ---- the three sections ------------------------------------------------------------
     const int side = jmax (210, r.getWidth() * 23 / 100);
-    inputView.setBounds (r.removeFromLeft (side));
+    auto left = r.removeFromLeft (side);
+    // as tall as what's in it, but never more than half
+    micView.setBounds (left.removeFromBottom (jmin (left.getHeight() / 2, 82 + 32 * micRows)));
+    left.removeFromBottom (6);
+    inputView.setBounds (left);
     outputView.setBounds (r.removeFromRight (side));
 
     auto mid = r.reduced (8, 0);
@@ -893,8 +899,14 @@ void MainComponent::timerCallback()
         refreshAll();
     }
 
-    for (auto* v : { &inputView, &aView, &bView, &outputView })
+    for (auto* v : { &inputView, &aView, &bView, &outputView, &micView })
         v->refresh();
+
+    if (const int rows = jmax (1, engine.micChain.size()); rows != micRows)
+    {
+        micRows = rows;
+        resized();
+    }
 
     if (seqPanel.isVisible())
         seqPanel.refresh();

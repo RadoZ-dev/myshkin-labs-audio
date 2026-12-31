@@ -94,7 +94,8 @@ private:
     Label mixLabel { {}, "A / B mix" };
     StringArray presetNames;
 
-    ChainView inputView, aView, bView, outputView;
+    ChainView inputView, aView, bView, outputView, micView;
+    int micRows = 1;
     SequencerPanel seqPanel;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)

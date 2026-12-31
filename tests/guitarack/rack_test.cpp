@@ -338,6 +338,45 @@ int main()
             CHECK (level (150) > 0.05 && level (110) < 0.02 * level (150)); std::cout << "StarLooper inside GuitaRack loops the mic alone: voice " << level (150) << ", guitar " << level (110) << "\n";
         }
     }
+    // ---- the mic line: a tape speaks through the vocoder, the guitar stays out of it ----
+    {
+        const auto wav = File::getSpecialLocation (File::tempDirectory).getChildFile ("rack-tape.wav"); wav.deleteFile();
+        { AudioBuffer<float> v (1, 48000); for (int i = 0; i < 48000; ++i) { float s = 0; for (int h = 1; h < 40; ++h) s += (float) std::sin (2 * M_PI * 150 * h * i / 48000.0) / (float) h; v.setSample (0, i, 0.2f * s); }
+          std::unique_ptr<OutputStream> os = wav.createOutputStream(); auto w = WavAudioFormat().createWriterFor (os, AudioFormatWriterOptions().withSampleRate (48000).withNumChannels (1).withBitsPerSample (24)); w->writeFromAudioSampleBuffer (v, 0, 48000); }
+        Engine g; g.prepare (48000.0, 128); gE = &g; VST3PluginFormat fmt; OwnedArray<PluginDescription> thumb, inq; fmt.findAllTypesForFile (thumb, THUMBELINA_VST3); fmt.findAllTypesForFile (inq, INQUISITOR_VST3); CHECK (thumb.size() == 1 && inq.size() == 1);
+        AudioBuffer<float> b (2, 256); MidiBuffer m; int64 t = 0; float peak = 0; const auto wait = [] (int ms) { MessageManager::getInstance()->runDispatchLoopUntil (ms); };
+        auto play = [&] (Engine& e, int blocks, bool guitar, float mic) { peak = 0; for (int k = 0; k < blocks; ++k) { for (int i = 0; i < 256; ++i, ++t) { float saw = 0; for (int h = 1; h < 40; ++h) saw += (float) std::sin (2 * M_PI * 110 * h * (double) t / 48000) / (float) h; b.setSample (0, i, guitar ? 0.2f * saw : 0.0f); b.setSample (1, i, mic * (float) std::sin (2 * M_PI * 500 * (double) t / 48000)); } e.process (b, 2, 2, m, nullptr); m.clear(); if (k > blocks / 2) peak = std::max (peak, b.getMagnitude (0, 0, 256)); } };
+        auto param = [] (Slot& s, const String& n) -> AudioProcessorParameter* { for (auto* q : s.plugin->getParameters()) if (q->getName (64) == n) return q; return nullptr; };
+
+        play (g, 20, false, 0.3f); CHECK (peak == 0.0f); g.micToOutput = true; play (g, 20, false, 0.3f); CHECK (std::abs (peak - 0.3f) < 0.001f); g.micToOutput = false; play (g, 4, false, 0.0f);     // an empty section changes nothing
+        CHECK (g.addPlugin (secMic, *thumb[0]).isEmpty() && g.addPlugin (secOutput, *inq[0]).isEmpty() && g.micChain.size() == 1 && g.getChain (secMic) == &g.micChain); auto& tape = *g.micChain.slots[0];
+        {   // put a tape in, the way a saved rig does
+            MemoryBlock mb, inner, x, whole; tape.plugin->getStateInformation (mb); auto outer = AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize()); auto* c = outer->getChildByName ("IComponent"); inner.fromBase64Encoding (c->getAllSubText());
+            auto s = AudioProcessor::getXmlFromBinary (inner.getData(), (int) inner.getSize()); s->setAttribute ("tapes", "<Tapes><T path=\"" + wav.getFullPathName() + "\" start=\"0\" end=\"1\"/></Tapes>");
+            const auto used = 8 + (size_t) ByteOrder::littleEndianInt (addBytesToPointer (inner.getData(), 4)); AudioProcessor::copyXmlToBinary (*s, x); x.append (addBytesToPointer (inner.getData(), used), inner.getSize() - used);
+            c->deleteAllTextElements(); c->addTextElement (x.toBase64Encoding()); AudioProcessor::copyXmlToBinary (*outer, whole); tape.plugin->setStateInformation (whole.getData(), (int) whole.getSize()); wait (400);
+        }
+        play (g, 100, true, 0.0f); CHECK (peak < 1e-3f);                                                                        // no tape running, no mic: the vocoder has nothing to say
+        CHECK (param (tape, "Play") != nullptr); param (tape, "Play")->setValueNotifyingHost (1.0f); wait (100); play (g, 150, true, 0.0f); const float speaks = peak; CHECK (speaks > 0.05f);
+        play (g, 100, false, 0.0f); play (g, 60, false, 0.0f); CHECK (peak < 1e-3f);                                             // tape without guitar: not heard by itself
+        g.outputChain.slots[0]->bypassed = true; play (g, 20, false, 0.0f); CHECK (peak < 1e-6f); g.micToOutput = true; play (g, 40, false, 0.0f); CHECK (peak > 0.2f);      // "Mic out": now it is
+        param (tape, "Tape")->setValueNotifyingHost (0.0f); wait (50); play (g, 60, false, 0.3f); CHECK (std::abs (peak - 0.3f) < 0.01f);                                       // the mic goes on through the player
+        param (tape, "Input")->setValueNotifyingHost (0.0f); wait (50); play (g, 60, false, 0.3f); CHECK (peak < 1e-3f);                                                       // INPUT down: only the tape
+        param (tape, "Tape")->setValueNotifyingHost (0.6667f); param (tape, "Input")->setValueNotifyingHost (0.6667f); g.micToOutput = false; g.outputChain.slots[0]->bypassed = false; wait (50);
+
+        // footswitch from the MIDI map, a sequencer, presets, and saving
+        MidiMapping mm; mm.section = secMic; mm.index = 0; mm.cc = 50; mm.target = MidiMapping::slotBypass; g.mappings.push_back (mm); m.addEvent (MidiMessage::controllerEvent (1, 50, 0), 0); play (g, 1, false, 0); CHECK (tape.bypassed.load()); m.addEvent (MidiMessage::controllerEvent (1, 50, 127), 0); play (g, 1, false, 0); CHECK (! tape.bypassed.load());
+        CHECK (mm.describe().contains ("Mic & tape")); g.addSequencer(); CHECK (g.addSeqTarget (0, secMic, tape.uid, param (tape, "Tape speed")->getParameterIndex())); g.removeSequencer (0);
+        g.addPreset ("Other"); g.selectPreset (1); play (g, 100, true, 0.0f); play (g, 60, true, 0.0f); CHECK (peak > 0.05f);     // presets don't stop the tape
+        auto xml = g.toXml(); Engine h; h.prepare (48000.0, 128); gE = &h; const auto warn = h.restore (*xml); CHECK (warn.isEmpty() && h.micChain.size() == 1 && h.outputChain.size() == 1); wait (400);
+        play (h, 100, true, 0.0f); CHECK (peak < 1e-3f); param (*h.micChain.slots[0], "Play")->setValueNotifyingHost (1.0f); wait (100); play (h, 150, true, 0.0f); CHECK (peak > 0.05f);      // comes back with its tape in, and waits for PLAY
+        xml->deleteAllChildElementsWithTagName ("Mic"); CHECK (h.restore (*xml).isEmpty() && h.micChain.size() == 0);           // a rig from before 0.12
+        g.removeSlot (secMic, 0); CHECK (g.micChain.size() == 0); gE = &g; play (g, 100, true, 0.0f); CHECK (peak < 1e-3f);
+        std::cout << "a tape on the mic line speaks through The Grand Inquisitor: peak " << speaks << "\n";
+
+        CHECK (g.addPlugin (secMic, *thumb[0]).isEmpty()); SharedResourcePointer<brand::LookAndFeel> look; MainComponent ui (g); ui.setLookAndFeel (&look.get()); ui.setSize (1240, 760); ui.timerCallback(); CHECK (ui.micView.isVisible() && ui.micView.getBottom() <= 760 && ui.inputView.getBottom() < ui.micView.getY()); const auto img = ui.createComponentSnapshot (ui.getLocalBounds()); const auto f = File::getSpecialLocation (File::tempDirectory).getChildFile ("guitarack-mic.png"); f.deleteFile(); FileOutputStream os (f); PNGImageFormat().writeImageToStream (img, os); ui.setLookAndFeel (nullptr);
+        wav.deleteFile();
+    }
     // ---- plugin windows ----
     {
         const auto screen = Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea; const auto wait = [] { MessageManager::getInstance()->runDispatchLoopUntil (250); };

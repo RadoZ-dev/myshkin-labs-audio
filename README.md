@@ -17,6 +17,7 @@ Guitar plugins and live tools by **Myshkin Labs** ([myshkinlabs.dev](https://www
 | [**Prince**](prince/) | Attack and decay for every note you pick: swells, backwards tape, bowed and staccato sounds, with a fuzz. | VST3 + standalone |
 | [**The Grand Inquisitor**](inquisitor/) | Vocoder, 8 to 256 bands: your voice shapes the guitar, a synth or a chord. | VST3 + standalone |
 | [**Sonya**](sonya/) | Dynamic resonance suppressor: finds harsh and ringing frequencies and turns them down only while they stick out. No delay in LIVE mode. | VST3 + standalone |
+| [**Thumbelina Tape Player**](thumbelina/) | Plays recordings from footswitches: through the vocoder on GuitaRack's mic line, or under your guitar. Speed, spin, backwards, wow, hiss. | VST3 + standalone |
 
 Each folder has its own README with the details.
 
@@ -76,6 +77,7 @@ raskol/           Raskol source, icon, README
 prince/           Prince source, icon, README
 inquisitor/       The Grand Inquisitor source, icon, README
 sonya/            Sonya source, icon, README
+thumbelina/       Thumbelina Tape Player source, icon, README
 tests/            test programs for all of them
 ```
 

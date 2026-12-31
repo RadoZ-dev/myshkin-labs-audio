@@ -18,6 +18,7 @@ add_subdirectory(raskol)
 add_subdirectory(prince)
 add_subdirectory(inquisitor)
 add_subdirectory(sonya)
+add_subdirectory(thumbelina)
 
 if(MYSHKIN_BUILD_TESTS)
     enable_testing()

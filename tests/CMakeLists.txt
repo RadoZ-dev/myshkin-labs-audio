@@ -12,9 +12,10 @@ target_compile_definitions(RackTest PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1 ${TEST_
     DEMONS_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:Demons_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>"
     INQUISITOR_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:GrandInquisitor_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>"
     NETOCHKA_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:Netochka_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>"
+    THUMBELINA_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:ThumbelinaTapePlayer_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>"
     THEDOUBLE_VST3="$<GENEX_EVAL:$<TARGET_PROPERTY:TheDouble_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
 target_link_libraries(RackTest PRIVATE juce::juce_audio_utils MyshkinBrand)
-add_dependencies(RackTest StarLooper_VST3 TheDouble_VST3 GrandInquisitor_VST3 Netochka_VST3 Demons_VST3)
+add_dependencies(RackTest StarLooper_VST3 TheDouble_VST3 GrandInquisitor_VST3 Netochka_VST3 Demons_VST3 ThumbelinaTapePlayer_VST3)
 add_test(NAME guitarack COMMAND RackTest)
 
 # GuitaRack.vst3 loaded the way a DAW does: Program Changes, mapped CCs, preset parameters, project recall
@@ -27,7 +28,7 @@ add_dependencies(RackHostTest GuitaRack_VST3)
 add_test(NAME guitarack-in-a-daw COMMAND RackHostTest)
 
 # Every other plugin loaded as the real VST3: Program Changes, footswitch CCs and pads the way a DAW sends them
-set(DAW_PLUGINS StarLooper WhiteNights TheDouble Demons Aglaya TheGambler Brothers Netochka Raskol Prince GrandInquisitor Sonya)
+set(DAW_PLUGINS StarLooper WhiteNights TheDouble Demons Aglaya TheGambler Brothers Netochka Raskol Prince GrandInquisitor Sonya ThumbelinaTapePlayer)
 juce_add_console_app(DawTest VERSION 1.0.0)
 target_sources(DawTest PRIVATE fx/daw_test.cpp)
 foreach(P ${DAW_PLUGINS})
@@ -73,7 +74,7 @@ target_link_libraries(DoubleTest PRIVATE juce::juce_audio_utils MyshkinBrand)
 add_test(NAME the-double COMMAND DoubleTest)
 
 # Every plugin on the shared base (shared/plugin): sound, timing, stability, and everything they share (shared/plugin)
-foreach(P demons aglaya the-gambler brothers netochka raskol prince inquisitor sonya)
+foreach(P demons aglaya the-gambler brothers netochka raskol prince inquisitor sonya thumbelina)
     set(T FxTest_${P})
     juce_add_console_app(${T} VERSION 1.0.0)
     string(REPLACE "the-" "" SHORT ${P})
@@ -92,3 +93,5 @@ target_sources(FxTest_raskol PRIVATE ${ROOT}/raskol/Source/SliceLooper.cpp)
 target_sources(FxTest_prince PRIVATE ${ROOT}/prince/Source/Envelope.cpp)
 target_sources(FxTest_inquisitor PRIVATE ${ROOT}/inquisitor/Source/Vocoder.cpp)
 target_sources(FxTest_sonya PRIVATE ${ROOT}/sonya/Source/Suppressor.cpp ${ROOT}/sonya/Source/Editor.cpp)
+target_sources(FxTest_thumbelina PRIVATE ${ROOT}/thumbelina/Source/Tape.cpp ${ROOT}/thumbelina/Source/Player.cpp ${ROOT}/thumbelina/Source/Editor.cpp)
+target_compile_definitions(FxTest_thumbelina PRIVATE JUCE_USE_MP3AUDIOFORMAT=1)

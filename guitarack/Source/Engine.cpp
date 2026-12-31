@@ -553,6 +553,7 @@ String Engine::sectionName (int section)
         case secMidA:   return "Chain A";
         case secMidB:   return "Chain B";
         case secOutput: return "Output";
+        case secMic:    return "Mic & tape";
         default:        return "?";
     }
 }
@@ -575,7 +576,7 @@ String MidiMapping::describe() const
         case tapTempo:      t = "Tap tempo"; break;
         case seqOnOff:      t = "Sequencer " + String (index + 1) + " on/off"; break;
         case seqRestart:    t = "Restart the sequencers"; break;
-        case micOnOff:      t = "Mic in the output on/off"; break;
+        case micOnOff:      t = "Mic & tape in the output on/off"; break;
         case micVolume:     t = "Mic volume"; break;
         case record:        t = "Recording start / stop"; break;
         case slotLevel:     t = Engine::sectionName (section) + " " + Chain::describeNumber (index) + " synth volume"; break;
@@ -612,6 +613,7 @@ Engine::~Engine()
     presets.clear();
     inputChain.slots.clear();
     outputChain.slots.clear();
+    micChain.slots.clear();
 }
 
 void Engine::changeListenerCallback (ChangeBroadcaster*)
@@ -626,6 +628,7 @@ void Engine::forEachChain (const std::function<void (Chain&)>& fn)
 {
     fn (inputChain);
     fn (outputChain);
+    fn (micChain);
 
     for (auto& p : presets)
     {
@@ -821,6 +824,7 @@ std::unique_ptr<XmlElement> Engine::toXml()
 
     xml->addChildElement (chainToXml (inputChain, "Input").release());
     xml->addChildElement (chainToXml (outputChain, "Output").release());
+    xml->addChildElement (chainToXml (micChain, "Mic").release());
 
     auto* ps = xml->createNewChildElement ("Presets");
 
@@ -854,12 +858,13 @@ StringArray Engine::restore (const XmlElement& xml)
     }
 
     // Build everything first (loading plugins can take a while), then swap it in.
-    Chain newInput, newOutput;
+    Chain newInput, newOutput, newMic;
     std::vector<std::unique_ptr<Preset>> newPresets;
     std::vector<MidiMapping> newMappings;
 
     chainFromXml (newInput,  xml.getChildByName ("Input"),  warnings);
     chainFromXml (newOutput, xml.getChildByName ("Output"), warnings);
+    chainFromXml (newMic,    xml.getChildByName ("Mic"),    warnings);         // not in sessions from before 0.12
 
     if (auto* ps = xml.getChildByName ("Presets"))
         for (auto* e : ps->getChildWithTagNameIterator ("Preset"))
@@ -895,6 +900,7 @@ StringArray Engine::restore (const XmlElement& xml)
         ++panicCount;
         std::swap (inputChain.slots, newInput.slots);
         std::swap (outputChain.slots, newOutput.slots);
+        std::swap (micChain.slots, newMic.slots);
         presets.swap (newPresets);
         mappings.swap (newMappings);
 
@@ -933,6 +939,7 @@ Chain* Engine::chainFor (int section, int presetIndex)
 {
     if (section == secInput)  return &inputChain;
     if (section == secOutput) return &outputChain;
+    if (section == secMic)    return &micChain;
 
     if (! isPositiveAndBelow (presetIndex, (int) presets.size()))
         return nullptr;
@@ -1605,7 +1612,9 @@ void Engine::prepare (double sr, int maxBlock)
     inputNotes.clear();
     sideBuf.setSize (2, blockSize);
     micBuf.setSize (1, blockSize);
+    micLine.setSize (2, blockSize);
     micBuf.clear();
+    micLine.clear();
     mainBuf.clear();
     sideBuf.clear();
 
@@ -1839,7 +1848,6 @@ void Engine::processChunk (const float* const* in, int numIn, float* const* out,
     const float micGain = Decibels::decibelsToGain (micGainDb.load(), -60.0f);
     micBuf.applyGainRamp (0, n, lastMicGain, micGain);
     lastMicGain = micGain;
-    micLevel = jmax (micLevel.load(), micBuf.getMagnitude (0, n));
     bus.mic = micBuf.getReadPointer (0);
 
     const float inGain = Decibels::decibelsToGain (inputGainDb.load(), -60.0f);
@@ -1848,6 +1856,21 @@ void Engine::processChunk (const float* const* in, int numIn, float* const* out,
     inLevel = jmax (inLevel.load(), main.getMagnitude (0, n));
 
     runSequencers (jlimit (0, (int) presets.size() - 1, currentPreset.load()), beatNow.load());
+
+    // ---- the mic line: microphone and tapes, for the sidechains --------------
+    AudioBuffer<float> voice (micLine.getArrayOfWritePointers(), 2, n);
+    voice.copyFrom (0, 0, micBuf, 0, 0, n);
+    voice.copyFrom (1, 0, micBuf, 0, 0, n);
+
+    if (micChain.size() > 0)
+    {
+        micChain.process (voice, n, bus);
+        micBuf.copyFrom (0, 0, voice, 0, 0, n);         // the sidechains get it in mono
+        micBuf.addFrom (0, 0, voice, 1, 0, n);
+        micBuf.applyGain (0, 0, n, 0.5f);
+    }
+
+    micLevel = jmax (micLevel.load(), micBuf.getMagnitude (0, n));
 
     // ---- section 1: always-on input chain ------------------------------------
     inputChain.process (main, n, bus);
@@ -1910,12 +1933,12 @@ void Engine::processChunk (const float* const* in, int numIn, float* const* out,
     for (const auto e : notesFromInput)
         inputNotes.update (e.getMessage());
 
-    // the microphone itself, past all the effects
+    // the mic line itself, past all the guitar effects
     const float micOut = micToOutput.load() ? 1.0f : 0.0f;
 
     if (micOut > 0.0f || lastMicOut > 0.0f)
         for (int ch = 0; ch < 2; ++ch)
-            main.addFromWithRamp (ch, 0, micBuf.getReadPointer (0), n, lastMicOut, micOut);
+            main.addFromWithRamp (ch, 0, voice.getReadPointer (ch), n, lastMicOut, micOut);
 
     lastMicOut = micOut;
 
