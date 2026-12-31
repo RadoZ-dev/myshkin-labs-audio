@@ -430,6 +430,38 @@ int main()
         q.targets[0]->lo = 0.8f; q.targets[0]->hi = 0.2f; q.steps = 1; q.restart = true; for (int i = 0; i < 4; ++i) play();
         const auto now = SequencerPanel::reading (ps[freq]->getText (0.8f - 0.6f * q.values[0].load(), 32), {}); CHECK (fader (0).value == now.value && std::abs (ps[freq]->getValue() - (0.8f - 0.6f * q.values[0].load())) < 1.0e-3f);
         ui.seqPanel.readIndex = 1; q.steps = 8; q.values[0] = 0.0f; q.values[1] = 1.0f; CHECK (fader (0).value == "Sine" && fader (1).value == "Square"); ui.seqPanel.showWhichIsRead(); shot ("guitarack-seq-wave.png");
+        // typing, scrolling, keys, snapping
+        {
+            auto& sp = ui.seqPanel; auto& t = *q.targets[0]; const auto is = [&] (int i, const char* v, const char* n) { const auto r = fader (i); if (r.value != v || r.note != n) std::cout << "step " << i << ": " << r.value << " | " << r.note << "\n"; return r.value == v && r.note == n; };
+            CHECK (noteIn ("A4") == 69 && noteIn ("c#4") == 61 && noteIn ("Bb2") == 46 && noteIn ("b3") == 59 && noteIn ("C-1") == 0 && ! noteIn ("A") && ! noteIn ("H3") && ! noteIn ("12") && ! noteIn (" ") && ! noteIn ("Saw"));
+            CHECK (sp.type (2, "square") && is (2, "Square", "")); CHECK (sp.type (2, "tri") && is (2, "Triangle", "")); CHECK (! sp.type (2, "banjo") && is (2, "Triangle", "")); sp.nudge (2, 1); CHECK (is (2, "Saw", "")); sp.nudge (2, -9); CHECK (is (2, "Sine", ""));
+            sp.readIndex = 0;
+            for (const bool down : { false, true })     // also upside down and over a part of the range
+            {
+                t.lo = down ? 0.9f : 0.0f; t.hi = down ? 0.1f : 1.0f;
+                CHECK (sp.type (0, "A3") && is (0, "220 Hz", "A3")); CHECK (sp.type (1, "c#4") && is (1, "277 Hz", "C#4")); CHECK (sp.type (2, "440") && is (2, "440 Hz", "A4")); CHECK (sp.type (3, "1.2k") && fader (3).value == "1.20 kHz"); CHECK (sp.type (3, "1,5 khz") && fader (3).value == "1.50 kHz");
+                sp.nudge (0, 1); CHECK (is (0, down ? "208 Hz" : "233 Hz", down ? "G#3" : "A#3")); sp.nudge (0, -13); CHECK (is (0, down ? "440 Hz" : "110 Hz", down ? "A4" : "A2"));
+                for (int note = 36; note <= 100; ++note) { CHECK (sp.type (4, MidiMessage::getMidiNoteName (note, true, true, 4))); CHECK (fader (4).note == MidiMessage::getMidiNoteName (note, true, true, 4)); }
+                const float a = q.values[2]; sp.nudge (2, 1, true); CHECK (near (q.values[2], a + 0.001f));
+                q.toNotes = false; for (int i = 0; i < 8; ++i) q.values[(size_t) i] = 0.42f + 0.037f * (float) i; q.toNotes = true; sp.snapToNotes(); for (int i = 0; i < 8; ++i) CHECK (fader (i).note.isNotEmpty() && ! fader (i).note.containsChar (' '));
+            }
+            CHECK (sp.type (5, "5000") && near (q.values[5], 0.0f)); t.lo = 0.0f; t.hi = 1.0f;         // outside the range: stops at its end
+            CHECK (StepSequencer::fromXml (*q.toXml())->toNotes.load());
+
+            // every number of every knob of Demons can be typed back
+            for (auto* p : ps) { KnobFinder f; if (! p->isAutomatable() || p->getName (16).startsWith ("MIDI")) continue; for (float x : { 0.13f, 0.5f, 0.77f }) { const auto want = p->getText (x, 32); const auto got = f.find (*p, want, want); if (! got || p->getText (*got, 32) != want) { std::cout << p->getName (40) << ": " << want << " -> " << (got ? p->getText (*got, 32) : String ("?")) << "\n"; CHECK (false); } } }
+
+            // mouse and keys, the way they arrive
+            auto* view = sp.getChildComponent (0); q.toNotes = false; q.steps = 8; q.values[1] = 0.5f; ui.timerCallback();
+            const auto ev = [&] (float x, float y, int clicks) { return MouseEvent (Desktop::getInstance().getMainMouseSource(), { x, y }, ModifierKeys::leftButtonModifier, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, view, view, Time::getCurrentTime(), { x, y }, Time::getCurrentTime(), clicks, false); };
+            const float x1 = (float) view->getWidth() * 1.5f / 8.0f; TextEditor* box = nullptr; for (auto* c : view->getChildren()) if (auto* e = dynamic_cast<TextEditor*> (c)) box = e; CHECK (box != nullptr);
+            view->mouseDown (ev (x1, (float) view->getHeight() - 8.0f, 1)); CHECK (box->isVisible() && near (q.values[1], 0.5f)); shot ("guitarack-seq-type.png"); box->setText ("E4"); box->onReturnKey(); CHECK (! box->isVisible() && is (1, "330 Hz", "E4"));
+            view->mouseDown (ev (x1, 20.0f, 1)); CHECK (! box->isVisible() && q.values[1] > 0.8f); view->mouseDown (ev (x1, 20.0f, 2)); CHECK (box->isVisible() && is (1, "330 Hz", "E4")); view->mouseDrag (ev (x1, 22.0f, 2)); box->onEscapeKey(); CHECK (! box->isVisible() && is (1, "330 Hz", "E4"));
+            view->keyPressed (KeyPress (KeyPress::upKey)); CHECK (is (1, "349 Hz", "F4")); view->keyPressed (KeyPress (KeyPress::rightKey)); view->keyPressed (KeyPress ('a', {}, 'a')); CHECK (box->isVisible() && box->getText() == "a"); box->setText ("a2"); box->keyPressed (KeyPress (KeyPress::tabKey)); CHECK (is (2, "110 Hz", "A2") && box->isVisible()); box->onEscapeKey();
+            MouseWheelDetails w {}; w.deltaY = 0.234f; view->mouseWheelMove (ev (x1, 20.0f, 1), w); CHECK (is (1, "370 Hz", "F#4")); w.deltaY = -0.05f; for (int i = 0; i < 9; ++i) view->mouseWheelMove (ev (x1, 20.0f, 1), w); CHECK (is (1, "330 Hz", "E4"));
+            q.toNotes = true; ui.timerCallback(); CHECK (sp.notesBtn.isEnabled()); view->mouseDown (ev (x1, 60.0f, 1)); CHECK (! fader (1).note.containsChar (' ')); shot ("guitarack-seq-notes.png"); q.toNotes = false;
+            std::cout << "sequencer faders: typing, scrolling, keys, snapping to notes checked\n";
+        }
         g.removeSeqTarget (0, 1); ui.timerCallback(); CHECK (ui.seqPanel.readIndex == 0 && ui.seqPanel.readTarget() == q.targets[0].get());
         g.removeSlot (secOutput, 0); CHECK (fader (0).value.isEmpty()); shot ("guitarack-seq-none.png"); ui.setLookAndFeel (nullptr);
         std::cout << "sequencer faders: values, notes, ranges, choosing the knob checked\n";

@@ -54,6 +54,7 @@ std::unique_ptr<XmlElement> StepSequencer::toXml() const
     xml->setAttribute ("rate", rate.load());
     xml->setAttribute ("direction", direction.load());
     xml->setAttribute ("glide", (double) glide.load());
+    xml->setAttribute ("notes", toNotes.load());
     StringArray v;
     for (auto& x : values) v.add (String (x.load(), 4));
     xml->setAttribute ("values", v.joinIntoString (" "));
@@ -80,6 +81,7 @@ std::unique_ptr<StepSequencer> StepSequencer::fromXml (const XmlElement& xml)
     s->rate      = jlimit (0, rateNames().size() - 1, xml.getIntAttribute ("rate", 6));
     s->direction = jlimit (0, 3, xml.getIntAttribute ("direction", 0));
     s->glide     = (float) jlimit (0.0, 1.0, xml.getDoubleAttribute ("glide", 0.0));
+    s->toNotes   = xml.getBoolAttribute ("notes", false);
     const auto v = StringArray::fromTokens (xml.getStringAttribute ("values"), " ", {});
 
     for (int i = 0; i < maxSteps; ++i)

@@ -135,6 +135,13 @@ MIDI map: *Mic in the output on/off*, *Mic volume (pedal)*.
 
 Every fader shows the value its knob gets on that step, in the plugin's own words: Hz, dB, %, a mode's name (0.10). Frequencies from 27 Hz to 8.4 kHz also show the nearest note, with the distance in cents when it's 10 or more: *233 Hz, A#3*, *226 Hz, A3 +47*. The cents are approximate, because plugins round the numbers they show. If a sequencer moves several knobs, click a knob's name in the list on the right to see its values. With many steps, the text stands upright inside the faders.
 
+Exact values, without drawing (0.11):
+
+- **Type:** click the text under a fader, or double-click the fader. Write a value the way the plugin does (`440`, `1.2 kHz`, `-6 dB`, `Square`) or, on a frequency knob, a note: `A3`, `C#4`, `Bb2`. Enter keeps it, Tab goes on to the next step, Esc cancels.
+- **Scroll** over a fader (wheel, or two fingers on a touchpad): one semitone at a time on a frequency knob, one choice at a time on a switch, 1 % on anything else. With Shift: 0.1 %.
+- **Keys**, after a click on the faders: left / right choose a step, up / down work like scrolling, or just start typing.
+- **Notes:** snap to notes. The steps move to the nearest note and drawing lands only on notes. Saved with the sequencer.
+
 They follow the tempo and the bar line of the DAW. When a sequencer is off, or you change to another preset, its knobs go back to where they were. In the MIDI map: *Sequencer on/off* and *Restart the sequencers*.
 
 For a slicer, assign a volume parameter and use the *Slicer* shape.

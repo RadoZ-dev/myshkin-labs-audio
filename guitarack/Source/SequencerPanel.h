@@ -1,5 +1,6 @@
 #pragma once
 #include "Engine.h"
+#include "KnobText.h"
 #include "Brand.h"
 
 namespace rack
@@ -21,6 +22,11 @@ public:
     static Reading reading (const String& pluginText, const String& unit);
     Reading readingAt (int step);           // empty when the sequencer has no knob
 
+    // Exact values, next to drawing. type: a value the way the plugin writes it, or a note.
+    bool type (int step, const String&);
+    void nudge (int step, int clicks, bool fine = false);       // a semitone, a choice or 1 %
+    void snapToNotes();
+
 private:
     struct Bars;
     struct TargetRow;
@@ -41,7 +47,7 @@ private:
     uint32 lastChange = 0xffffffff;
 
     OwnedArray<TextButton> tabs;
-    TextButton addBtn { "+ Sequencer" }, onBtn { "On" }, removeBtn { "Remove" }, shapeBtn { "Shape..." }, assignBtn { "+ Assign to a knob..." };
+    TextButton addBtn { "+ Sequencer" }, onBtn { "On" }, removeBtn { "Remove" }, shapeBtn { "Shape..." }, assignBtn { "+ Assign to a knob..." }, notesBtn { "Notes" };
     Slider steps, glide;
     ComboBox rate, direction;
     std::unique_ptr<Bars> bars;

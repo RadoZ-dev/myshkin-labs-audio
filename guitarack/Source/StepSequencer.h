@@ -30,6 +30,7 @@ struct StepSequencer
     std::array<std::atomic<float>, maxSteps> values;
     std::vector<std::unique_ptr<SeqTarget>> targets;
     std::atomic<int>   shownStep { -1 };        // for the screen
+    std::atomic<bool>  toNotes { false };       // screen: drawing lands on notes, when the knob is a frequency
     std::atomic<bool>  restart { false };
     double start = 0.0;                         // audio thread: beat of the first step
 

@@ -10,21 +10,6 @@ static String parameterName (Slot& s, int param)
     return isPositiveAndBelow (param, ps.size()) ? ps.getUnchecked (param)->getName (40) : String ("?");
 }
 
-// "220 Hz", "1.25 kHz", "1,250 Hz" -> Hz, or 0 if the text isn't a frequency
-static float hertzIn (const String& text)
-{
-    const int unit = text.indexOfIgnoreCase ("hz");
-    auto number = text.substring (0, jmax (0, unit)).trim();
-    const bool kilo = number.endsWithIgnoreCase ("k");
-    if (kilo) number = number.dropLastCharacters (1).trim();
-
-    if (number.isEmpty() || ! number.containsOnly ("0123456789.,"))
-        return 0.0f;
-
-    const bool thousands = number.containsChar ('.') || (! kilo && number.fromLastOccurrenceOf (",", false, false).length() == 3);
-    return number.replace (",", thousands ? "" : ".").getFloatValue() * (kilo ? 1000.0f : 1.0f);
-}
-
 SequencerPanel::Reading SequencerPanel::reading (const String& pluginText, const String& unit)
 {
     auto text = pluginText.trim();
@@ -56,9 +41,28 @@ SequencerPanel::Reading SequencerPanel::reading (const String& pluginText, const
 }
 
 //==============================================================================
-struct SequencerPanel::Bars final : public Component
+struct SequencerPanel::Bars final : public Component, public SettableTooltipClient
 {
-    explicit Bars (SequencerPanel& p) : panel (p)   { setMouseCursor (MouseCursor::PointingHandCursor); }
+    explicit Bars (SequencerPanel& p) : panel (p)
+    {
+        setMouseCursor (MouseCursor::PointingHandCursor);
+        setWantsKeyboardFocus (true);
+        setTooltip ("Draw with the mouse. To type a value or a note, click the text under a fader, or double-click the fader. "
+                    "Scroll or press up / down to fine-tune, with Shift in tiny steps. Right button: to zero");
+
+        box.setJustification (Justification::centred);
+        box.setSelectAllWhenFocused (true);
+        box.setColour (TextEditor::backgroundColourId, brand::colours::background);
+        box.setColour (TextEditor::textColourId, brand::colours::text);
+        box.setColour (TextEditor::highlightedTextColourId, brand::colours::text);
+        box.setColour (TextEditor::outlineColourId, neon);
+        box.setColour (TextEditor::focusedOutlineColourId, neon);
+        box.onReturnKey = [this] { finishTyping (true); };
+        box.onEscapeKey = [this] { finishTyping (false); };
+        box.onFocusLost = [this] { finishTyping (true); };
+        box.onTab = [this] (int way) { const int from = typing; finishTyping (true); if (auto* q = panel.current()) startTyping ((from + way + q->steps.load()) % q->steps.load()); };
+        addChildComponent (box);
+    }
 
     void paint (Graphics& g) override
     {
@@ -95,6 +99,12 @@ struct SequencerPanel::Bars final : public Component
             g.setColour (c.withAlpha (on ? (i == now ? 0.95f : 0.5f) : 0.2f));
             g.fillRoundedRectangle (cell.withTop (cell.getBottom() - jmax (2.0f, v * cell.getHeight())), 2.5f);
 
+            if (i == picked && hasKeyboardFocus (true))
+            {
+                g.setColour (brand::colours::text.withAlpha (0.8f));
+                g.drawRoundedRectangle (cell, 2.5f, 1.0f);
+            }
+
             if (readings)
                 drawReading (g, readingOf (i, v), cell, upright, i == now && on);
         }
@@ -123,6 +133,8 @@ struct SequencerPanel::Bars final : public Component
         const float newLo = t != nullptr ? t->lo.load() : 0.0f, newHi = t != nullptr ? t->hi.load() : 0.0f;
 
         // now and then anyway: another setting of the plugin can change what a value means
+        if (knob != textsOf) finder = {};
+
         if (knob != textsOf || newLo != lo || newHi != hi || ++age > 20)
         {
             textsOf = knob; lo = newLo; hi = newHi; age = 0;
@@ -194,15 +206,151 @@ struct SequencerPanel::Bars final : public Component
         for (int i = jmin (a, b); i <= jmax (a, b); ++i)       // no gaps when the mouse is fast
         {
             const float t = a == b ? 1.0f : (float) (i - a) / (float) (b - a);
-            q->values[(size_t) i] = valueAt (last.y + (e.position.y - last.y) * t);
+            const float v = valueAt (last.y + (e.position.y - last.y) * t);
+            q->values[(size_t) i] = q->toNotes.load() && ! e.mods.isPopupMenu() ? onNote (v) : v;
         }
 
+        picked = b;
         last = e.position;
         repaint();
     }
 
-    void mouseDown (const MouseEvent& e) override   { last = e.position; draw (e); }
-    void mouseDrag (const MouseEvent& e) override   { draw (e); }
+    int stepAtX (float x) const
+    {
+        auto* q = panel.current();
+        const int n = q != nullptr ? q->steps.load() : 1;
+        return jlimit (0, n - 1, (int) (x * (float) n / (float) jmax (1, getWidth())));
+    }
+
+    void mouseDown (const MouseEvent& e) override
+    {
+        auto* q = panel.current();
+        drawing = false;
+        if (q == nullptr) return;
+        finishTyping (true);
+        const int step = stepAtX (e.position.x);
+
+        if (e.getNumberOfClicks() == 1)
+        {
+            if (! e.mods.isPopupMenu() && e.position.y > barArea().getBottom())
+                return startTyping (step);
+
+            finder = {};                // the plugin may have changed since the last time
+            before = q->values[(size_t) step].load();
+            beforeStep = step;
+        }
+        else if (! e.mods.isPopupMenu())
+        {
+            if (step == beforeStep) q->values[(size_t) step] = before;      // the first click wasn't meant to draw
+            return startTyping (step);
+        }
+
+        drawing = true;
+        last = e.position;
+        draw (e);
+    }
+
+    void mouseDrag (const MouseEvent& e) override   { if (drawing) draw (e); }
+
+    void mouseWheelMove (const MouseEvent& e, const MouseWheelDetails& w) override
+    {
+        if (panel.current() == nullptr || box.isVisible() || w.isInertial) return;
+        const int step = stepAtX (e.position.x);
+        if (step != picked) { scrolled = 0.0f; picked = step; }
+
+        // with Shift, some systems scroll sideways instead
+        scrolled += (std::abs (w.deltaY) > std::abs (w.deltaX) ? w.deltaY : w.deltaX) * (w.isReversed ? -1.0f : 1.0f);
+        const int clicks = (int) (scrolled / 0.2f);         // a wheel's notch, or a short way on a touchpad
+
+        if (clicks != 0)
+        {
+            scrolled -= (float) clicks * 0.2f;
+            panel.nudge (step, clicks, e.mods.isShiftDown());
+        }
+
+        repaint();
+    }
+
+    bool keyPressed (const KeyPress& k) override
+    {
+        auto* q = panel.current();
+        if (q == nullptr) return false;
+        const int n = q->steps.load(), code = k.getKeyCode();
+        picked = jlimit (0, n - 1, picked);
+
+        if (code == KeyPress::leftKey || code == KeyPress::rightKey)    { picked = (picked + (code == KeyPress::rightKey ? 1 : n - 1)) % n; repaint(); return true; }
+        if (code == KeyPress::upKey || code == KeyPress::downKey)       { panel.nudge (picked, code == KeyPress::upKey ? 1 : -1, k.getModifiers().isShiftDown()); return true; }
+        if (code == KeyPress::returnKey)                                { startTyping (picked); return true; }
+
+        // just start typing: a number, or a note on a frequency knob
+        const auto c = k.getTextCharacter();
+        const bool letter = CharacterFunctions::isLetter (c) && readKnob();
+        if (k.getModifiers().isCommandDown() || k.getModifiers().isAltDown() || ! (CharacterFunctions::isDigit (c) || c == '-' || letter)) return false;
+        startTyping (picked, String::charToString (c));
+        return true;
+    }
+
+    void focusGained (FocusChangeType) override     { repaint(); }
+    void focusLost (FocusChangeType) override       { repaint(); }
+
+    //==============================================================================
+    void startTyping (int step, const String& first = {})
+    {
+        auto* q = panel.current();
+        if (q == nullptr) return;
+        finder = {};
+        picked = typing = step;
+        const float v = q->values[(size_t) step].load(), cell = (float) getWidth() / (float) jmax (1, q->steps.load());
+        const int w = jmax (74, (int) cell - 4), h = 28;
+        box.setBounds (jlimit (0, jmax (0, getWidth() - w), roundToInt (((float) step + 0.5f) * cell) - w / 2), getHeight() - h, w, h);
+        box.applyFontToAllText (brand::ui (13.0f));
+        box.applyColourToAllText (brand::colours::text);
+        box.setText (first.isNotEmpty() ? first : readKnob() ? readingOf (step, v).value : String (roundToInt (v * 100.0f)) + " %", dontSendNotification);
+        box.setVisible (true);
+        box.grabKeyboardFocus();
+        if (first.isNotEmpty()) { box.setHighlightedRegion ({}); box.moveCaretToEnd(); } else box.selectAll();
+        repaint();
+    }
+
+    void finishTyping (bool keep)
+    {
+        const int step = std::exchange (typing, -1);
+        if (step < 0) return;           // hiding the box also takes its focus
+        const auto text = box.getText();
+        auto* q = panel.current();
+        const auto was = q == nullptr ? String() : readKnob() ? readingOf (step, q->values[(size_t) step].load()).value : String (roundToInt (q->values[(size_t) step].load() * 100.0f)) + " %";
+        const bool focus = box.hasKeyboardFocus (true);
+        box.setVisible (false);
+        if (keep && text.trim() != was) panel.type (step, text);        // unchanged: don't round it
+        if (focus) grabKeyboardFocus();
+        repaint();
+    }
+
+    // the nearest note's place on the fader, or the same place if the knob isn't a frequency
+    float onNote (float v)
+    {
+        if (! readKnob() || hi == lo) return v;
+        const float hz = hertzIn (reading (knob->getText (lo + (hi - lo) * v, 32), knob->getLabel()).value);
+        if (hz < 27.0f || hz > 8400.0f) return v;
+
+        for (int away : { 0, 1, -1 })       // at the end of the range, the nearest note can be outside
+            if (const auto x = finder.findHertz (*knob, noteHz (noteAt (hz) + away)))
+                if (const float at = (*x - lo) / (hi - lo); at >= -1.0e-4f && at <= 1.0001f)
+                    return jlimit (0.0f, 1.0f, at);
+
+        return v;
+    }
+
+    struct Box final : public TextEditor
+    {
+        bool keyPressed (const KeyPress& k) override
+        {
+            if (k.getKeyCode() != KeyPress::tabKey) return TextEditor::keyPressed (k);
+            NullCheckedInvocation::invoke (onTab, k.getModifiers().isShiftDown() ? -1 : 1);
+            return true;
+        }
+        std::function<void (int)> onTab;
+    };
 
     SequencerPanel& panel;
     Point<float> last;
@@ -213,6 +361,12 @@ struct SequencerPanel::Bars final : public Component
     const AudioProcessorParameter* textsOf = nullptr;   // only compared
     float lo = 0.0f, hi = 0.0f;
     int age = 0;
+
+    KnobFinder finder;
+    Box box;
+    int picked = 0, typing = -1, beforeStep = -1;       // the step the keys work on; the one in the box
+    float before = 0.0f, scrolled = 0.0f;
+    bool drawing = false;
 };
 
 struct SequencerPanel::TargetRow final : public Component, public SettableTooltipClient
@@ -300,13 +454,18 @@ SequencerPanel::SequencerPanel (Engine& e, std::function<void (const String&)> s
     glide.setTextValueSuffix (" % glide");
     glide.setTooltip ("0: jumps from step to step.  100: always on the way to the next value");
     glide.onValueChange = [this] { if (auto* q = current()) q->glide = (float) glide.getValue() * 0.01f; };
+    notesBtn.setClickingTogglesState (true);
+    notesBtn.setColour (TextButton::buttonOnColourId, neon.withAlpha (0.4f));
+    notesBtn.setColour (TextButton::textColourOnId, brand::colours::text);
+    notesBtn.setTooltip ("Snap to notes: the steps move to the nearest note, and drawing lands only on notes. For knobs that show a frequency");
+    notesBtn.onClick = [this] { if (auto* q = current()) { q->toNotes = notesBtn.getToggleState(); snapToNotes(); } };
     rate.addItemList (StepSequencer::rateNames(), 1);
     rate.setTooltip ("Length of one step");
     rate.onChange = [this] { if (auto* q = current()) q->rate = rate.getSelectedItemIndex(); };
     direction.addItemList ({ "Forwards", "Backwards", "There and back", "Random" }, 1);
     direction.onChange = [this] { if (auto* q = current()) q->direction = direction.getSelectedItemIndex(); };
 
-    for (auto* c : std::initializer_list<Component*> { &addBtn, &onBtn, &removeBtn, &shapeBtn, &assignBtn, &steps, &glide, &rate, &direction, &view })
+    for (auto* c : std::initializer_list<Component*> { &addBtn, &onBtn, &removeBtn, &shapeBtn, &assignBtn, &steps, &glide, &rate, &direction, &notesBtn, &view })
         addAndMakeVisible (c);
 
     view.setViewedComponent (&rowHolder, false);
@@ -333,6 +492,89 @@ SequencerPanel::Reading SequencerPanel::readingAt (int step)
     return q != nullptr && bars->readKnob() ? bars->readingOf (step, q->values[(size_t) step].load()) : Reading();
 }
 
+bool SequencerPanel::type (int step, const String& text)
+{
+    auto* q = current();
+    if (q == nullptr || ! isPositiveAndBelow (step, StepSequencer::maxSteps) || text.trim().isEmpty()) return false;
+    auto& value = q->values[(size_t) step];
+
+    if (! bars->readKnob())             // no knob yet: per cent of the fader
+    {
+        if (! text.containsAnyOf ("0123456789")) return false;
+        value = jlimit (0.0f, 1.0f, text.replace (",", ".").getFloatValue() * 0.01f);
+        return true;
+    }
+
+    const auto x = bars->finder.find (*bars->knob, text, bars->readingOf (step, value.load()).value);
+    const float lo = bars->lo, hi = bars->hi;
+
+    if (! x)
+    {
+        setStatus ("This knob has no value \"" + text.trim() + "\"");
+        return false;
+    }
+
+    if (std::abs (hi - lo) < 1.0e-6f) { setStatus ("This knob's range is closed: open it on the right first"); return false; }
+    const float at = (*x - lo) / (hi - lo);
+    value = jlimit (0.0f, 1.0f, at);
+    bars->repaint();
+    setStatus ({});
+
+    if (at < -0.0005f || at > 1.0005f)
+        setStatus (text.trim() + " is outside the range set on the right, so the fader stops at " + bars->readingOf (step, value.load()).value);
+
+    return true;
+}
+
+void SequencerPanel::nudge (int step, int clicks, bool fine)
+{
+    auto* q = current();
+    if (q == nullptr || clicks == 0 || ! isPositiveAndBelow (step, StepSequencer::maxSteps)) return;
+    auto& value = q->values[(size_t) step];
+    const float v = value.load();
+    float size = 0.01f;
+
+    if (bars->readKnob() && std::abs (bars->hi - bars->lo) > 1.0e-6f)
+    {
+        const float lo = bars->lo, range = bars->hi - bars->lo;
+        const float hz = hertzIn (bars->readingOf (step, v).value);
+        auto& knob = *bars->knob;
+
+        if (! fine && hz >= 27.0f && hz <= 8400.0f)
+        {
+            // up is always up on the fader, also when it's upside down
+            if (const auto x = bars->finder.findHertz (knob, noteHz (noteAt (hz) + (range > 0.0f ? clicks : -clicks))))
+                if (const float at = (*x - lo) / range; at >= -1.0e-4f && at <= 1.0001f)
+                    value = jlimit (0.0f, 1.0f, at);
+
+            bars->repaint();
+            return;
+        }
+
+        if (const int n = knob.getNumSteps(); knob.isDiscrete() && n >= 2 && n <= 200)
+        {
+            const float place = std::round ((lo + range * v) * (float) (n - 1)) + (float) (range > 0.0f ? clicks : -clicks);
+            value = jlimit (0.0f, 1.0f, (place / (float) (n - 1) - lo) / range);
+            bars->repaint();
+            return;
+        }
+    }
+
+    if (fine) size = 0.001f;
+    value = jlimit (0.0f, 1.0f, v + (float) clicks * size);
+    bars->repaint();
+}
+
+void SequencerPanel::snapToNotes()
+{
+    if (auto* q = current(); q != nullptr && q->toNotes.load())
+    {
+        bars->finder = {};
+        for (auto& v : q->values) v = bars->onNote (v.load());
+        bars->repaint();
+    }
+}
+
 void SequencerPanel::showWhichIsRead()
 {
     for (auto* row : rows)
@@ -343,6 +585,8 @@ void SequencerPanel::showWhichIsRead()
 
 void SequencerPanel::rebuild()
 {
+    bars->typing = -1;              // it belonged to what was here before
+    bars->box.setVisible (false);
     auto* list = engine.sequencers();
     const int n = list != nullptr ? (int) list->size() : 0;
     chosen = jlimit (0, jmax (0, n - 1), chosen);
@@ -401,7 +645,12 @@ void SequencerPanel::refresh()
     }
 
     if (auto* q = current())
+    {
         onBtn.setToggleState (q->on.load(), dontSendNotification);
+        notesBtn.setToggleState (q->toNotes.load(), dontSendNotification);
+    }
+
+    notesBtn.setEnabled (hertzIn (readingAt (0).value) > 0.0f);
 
     if (touching)
         checkTouch();
@@ -520,6 +769,8 @@ void SequencerPanel::showShapeMenu()
             const float v[] = { 0.0f, 1.0f, t, 1.0f - t, 1.0f - std::abs (2.0f * t - 1.0f), (i & 1) ? 0.0f : 1.0f, (float) slicer[i % 16], rnd.nextFloat() };
             q->values[(size_t) i] = v[r - 1];
         }
+
+        safe->snapToNotes();
     });
 }
 
@@ -555,6 +806,7 @@ void SequencerPanel::resized()
 
     removeBtn.setBounds (top.removeFromRight (70));     top.removeFromRight (4);
     shapeBtn.setBounds (top.removeFromRight (74));      top.removeFromRight (10);
+    notesBtn.setBounds (top.removeFromRight (56));      top.removeFromRight (4);
     onBtn.setBounds (top.removeFromLeft (44));          top.removeFromLeft (6);
     const int w = jmax (40, (top.getWidth() - 12) / 4);
     steps.setBounds (top.removeFromLeft (w));           top.removeFromLeft (4);
