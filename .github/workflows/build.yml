@@ -1,9 +1,10 @@
 name: Build
 
+# Only on request: the "Run workflow" button on the Actions tab, or a version tag (v1.0.0).
 on:
-  push:
-  pull_request:
   workflow_dispatch:
+  push:
+    tags: ['v*']
 
 jobs:
   windows:

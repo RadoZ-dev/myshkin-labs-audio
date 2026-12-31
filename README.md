@@ -21,7 +21,7 @@ Each folder has its own README with the details.
 
 ## Download builds
 
-Every push builds Windows (and Linux) binaries on GitHub Actions: open the **Actions** tab → latest run → **Artifacts**.
+GitHub Actions builds Windows (and Linux) binaries on request: **Actions** tab → **Build** → **Run workflow**, or push a version tag such as `v1.0.0`. They're under **Artifacts** in the finished run, so the latest run can be older than the code.
 Copy a `.vst3` folder to `C:\Program Files\Common Files\VST3\` and rescan plugins in your DAW.
 
 ## MIDI in any DAW
