@@ -108,6 +108,7 @@ StarLooper belongs in **Output**. If there are several, the first one with a loo
 
 - **The Grand Inquisitor** takes the voice from it, while the guitar comes through the chain.
 - **StarLooper:** set a loop's input to *Sidechain* and that loop records only the mic.
+- **Sonya:** with *SIDECHAIN* on, the guitar makes room for the voice.
 - Other plugins with a sidechain input (compressors, gates): slot `...` > *Hears the mic*. Off by default, so they don't start reacting to your voice.
 
 In a DAW, set the track's input to the pair **1/2**. With only input 1 selected, many DAWs send the guitar to both sides, and GuitaRack will take it for the mic: leave **Mic out** off then.
