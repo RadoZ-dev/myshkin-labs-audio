@@ -133,6 +133,8 @@ MIDI map: *Mic in the output on/off*, *Mic volume (pedal)*.
 2. Choose 1–32 steps, the length of a step, the direction (forwards, backwards, there and back, random) and **glide**.
 3. **+ Assign to a knob:** choose *Move a knob in a plugin window* and turn the knob you want, or pick the parameter from the list. One sequencer can move several knobs, each with its own range; **+/-** turns it upside down.
 
+Every fader shows the value its knob gets on that step, in the plugin's own words: Hz, dB, %, a mode's name (0.10). Frequencies from 27 Hz to 8.4 kHz also show the nearest note, with the distance in cents when it's 10 or more: *233 Hz, A#3*, *226 Hz, A3 +47*. The cents are approximate, because plugins round the numbers they show. If a sequencer moves several knobs, click a knob's name in the list on the right to see its values. With many steps, the text stands upright inside the faders.
+
 They follow the tempo and the bar line of the DAW. When a sequencer is off, or you change to another preset, its knobs go back to where they were. In the MIDI map: *Sequencer on/off* and *Restart the sequencers*.
 
 For a slicer, assign a volume parameter and use the *Slicer* shape.

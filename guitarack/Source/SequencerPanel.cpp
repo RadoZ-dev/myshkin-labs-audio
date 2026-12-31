@@ -10,6 +10,51 @@ static String parameterName (Slot& s, int param)
     return isPositiveAndBelow (param, ps.size()) ? ps.getUnchecked (param)->getName (40) : String ("?");
 }
 
+// "220 Hz", "1.25 kHz", "1,250 Hz" -> Hz, or 0 if the text isn't a frequency
+static float hertzIn (const String& text)
+{
+    const int unit = text.indexOfIgnoreCase ("hz");
+    auto number = text.substring (0, jmax (0, unit)).trim();
+    const bool kilo = number.endsWithIgnoreCase ("k");
+    if (kilo) number = number.dropLastCharacters (1).trim();
+
+    if (number.isEmpty() || ! number.containsOnly ("0123456789.,"))
+        return 0.0f;
+
+    const bool thousands = number.containsChar ('.') || (! kilo && number.fromLastOccurrenceOf (",", false, false).length() == 3);
+    return number.replace (",", thousands ? "" : ".").getFloatValue() * (kilo ? 1000.0f : 1.0f);
+}
+
+SequencerPanel::Reading SequencerPanel::reading (const String& pluginText, const String& unit)
+{
+    auto text = pluginText.trim();
+
+    if (unit.trim().isNotEmpty() && text.isNotEmpty() && CharacterFunctions::isDigit (text.getLastCharacter()) && text.containsOnly ("+-0123456789., "))
+        text << " " << unit.trim();
+
+    const float hz = hertzIn (text);
+    if (hz <= 0.0f)
+        return { text, {} };
+
+    // some plugins (Demons) already write the note after the frequency
+    const int end = text.indexOfIgnoreCase ("hz") + 2;
+    const auto value = text.substring (0, end);
+    if (const auto rest = text.substring (end).trim(); rest.isNotEmpty())
+        return { value, rest };
+
+    if (hz < 27.0f || hz > 8400.0f)         // slower is an LFO, higher is no note anyone plays
+        return { value, {} };
+
+    const float n = 69.0f + 12.0f * std::log2 (hz / 440.0f);
+    const int note = roundToInt (n), cents = roundToInt ((n - (float) note) * 100.0f);
+    auto name = MidiMessage::getMidiNoteName (note, true, true, 4);
+
+    if (std::abs (cents) >= 10)             // the text is rounded, so less than this says nothing
+        name << (cents > 0 ? " +" : " ") << cents;
+
+    return { value, name };
+}
+
 //==============================================================================
 struct SequencerPanel::Bars final : public Component
 {
@@ -32,6 +77,8 @@ struct SequencerPanel::Bars final : public Component
 
         const int n = q->steps.load(), now = q->shownStep.load();
         const bool on = q->on.load();
+        const bool readings = readKnob(), upright = isUpright (n);
+        r = barArea();
 
         for (int i = 0; i < n; ++i)
         {
@@ -47,7 +94,90 @@ struct SequencerPanel::Bars final : public Component
             const auto c = i == now ? green : neon;
             g.setColour (c.withAlpha (on ? (i == now ? 0.95f : 0.5f) : 0.2f));
             g.fillRoundedRectangle (cell.withTop (cell.getBottom() - jmax (2.0f, v * cell.getHeight())), 2.5f);
+
+            if (readings)
+                drawReading (g, readingOf (i, v), cell, upright, i == now && on);
         }
+    }
+
+    //==============================================================================
+    // The value of the knob on every fader. Wide faders have it underneath, in two lines; on narrow
+    // ones it stands upright inside the fader.
+    static constexpr float lane = 30.0f;
+
+    bool isUpright (int n) const    { return (float) getWidth() / (float) jmax (1, n) < 48.0f; }
+
+    Rectangle<float> barArea()
+    {
+        auto r = getLocalBounds().toFloat();
+        auto* q = panel.current();
+        return q != nullptr && panel.readTarget() != nullptr && ! isUpright (q->steps.load()) ? r.withTrimmedBottom (lane) : r;
+    }
+
+    // Finds the knob again and forgets the texts if it's another one, or moves over another range.
+    bool readKnob()
+    {
+        auto* t = panel.readTarget();
+        auto* s = t != nullptr ? panel.engine.findSlot (t->section, t->slot) : nullptr;
+        knob = s != nullptr && isPositiveAndBelow (t->param, s->plugin->getParameters().size()) ? s->plugin->getParameters().getUnchecked (t->param) : nullptr;
+        const float newLo = t != nullptr ? t->lo.load() : 0.0f, newHi = t != nullptr ? t->hi.load() : 0.0f;
+
+        // now and then anyway: another setting of the plugin can change what a value means
+        if (knob != textsOf || newLo != lo || newHi != hi || ++age > 20)
+        {
+            textsOf = knob; lo = newLo; hi = newHi; age = 0;
+            for (auto& c : texts) c.at = -1.0f;
+        }
+
+        return knob != nullptr;
+    }
+
+    const Reading& readingOf (int step, float v)
+    {
+        auto& c = texts[(size_t) step];
+
+        if (c.at != v)
+        {
+            c.at = v;
+            c.reading = reading (knob->getText (lo + (hi - lo) * v, 32), knob->getLabel());
+        }
+
+        return c.reading;
+    }
+
+    void drawReading (Graphics& g, const Reading& what, Rectangle<float> cell, bool upright, bool playing) const
+    {
+        const auto valueColour = playing ? green : brand::colours::text, noteColour = playing ? green : neon;
+
+        if (! upright)
+        {
+            auto under = Rectangle<float> (cell.getX(), cell.getBottom() + 3.0f, cell.getWidth(), lane - 3.0f);
+            g.setFont (brand::ui (12.0f));
+            g.setColour (valueColour);
+            g.drawFittedText (what.value, under.removeFromTop (what.note.isEmpty() ? under.getHeight() : 13.0f).toNearestInt(), Justification::centred, 1, 0.6f);
+            g.setColour (noteColour);
+            g.drawFittedText (what.note, under.toNearestInt(), Justification::centred, 1, 0.6f);
+            return;
+        }
+
+        const auto font = brand::ui (jlimit (9.0f, 12.0f, cell.getWidth() - 3.0f));
+        AttributedString line;
+        line.setWordWrap (AttributedString::none);
+        line.setJustification (Justification::centredLeft);
+        line.append (what.value, font, brand::colours::text);
+        if (what.note.isNotEmpty()) line.append ("  " + what.note, font, playing ? green : neon.brighter (0.4f));
+
+        TextLayout layout;
+        layout.createLayout (line, 1000.0f);
+        const float length = jmin (cell.getHeight() - 4.0f, layout.getWidth() + 8.0f), thick = jmin (cell.getWidth(), font.getHeight() + 3.0f);
+        const auto strip = Rectangle<float> (thick, length).withCentre ({ cell.getCentreX(), cell.getBottom() - 2.0f - length * 0.5f });
+        g.setColour (brand::colours::background.withAlpha (0.78f));
+        g.fillRoundedRectangle (strip, 2.5f);
+
+        Graphics::ScopedSaveState save (g);
+        g.reduceClipRegion (strip.toNearestInt());
+        g.addTransform (AffineTransform::rotation (-MathConstants<float>::halfPi).translated (strip.getX(), strip.getBottom()));
+        layout.draw (g, { 4.0f, 0.0f, 1000.0f, thick });
     }
 
     void draw (const MouseEvent& e)
@@ -56,8 +186,9 @@ struct SequencerPanel::Bars final : public Component
         if (q == nullptr) return;
 
         const int n = q->steps.load();
+        const float height = barArea().getHeight();
         const auto stepAt = [&] (float x) { return jlimit (0, n - 1, (int) (x * (float) n / (float) jmax (1, getWidth()))); };
-        const auto valueAt = [&] (float y) { return e.mods.isPopupMenu() ? 0.0f : jlimit (0.0f, 1.0f, 1.0f - (y - 3.0f) / (float) jmax (1, getHeight() - 6)); };
+        const auto valueAt = [&] (float y) { return e.mods.isPopupMenu() ? 0.0f : jlimit (0.0f, 1.0f, 1.0f - (y - 3.0f) / jmax (1.0f, height - 6.0f)); };
         const int a = stepAt (last.x), b = stepAt (e.position.x);
 
         for (int i = jmin (a, b); i <= jmax (a, b); ++i)       // no gaps when the mouse is fast
@@ -75,15 +206,24 @@ struct SequencerPanel::Bars final : public Component
 
     SequencerPanel& panel;
     Point<float> last;
+
+    struct Text { float at = -1.0f; Reading reading; };
+    std::array<Text, StepSequencer::maxSteps> texts;
+    AudioProcessorParameter* knob = nullptr;            // only valid while painting
+    const AudioProcessorParameter* textsOf = nullptr;   // only compared
+    float lo = 0.0f, hi = 0.0f;
+    int age = 0;
 };
 
-struct SequencerPanel::TargetRow final : public Component
+struct SequencerPanel::TargetRow final : public Component, public SettableTooltipClient
 {
     TargetRow (SequencerPanel& p, int i, SeqTarget& t, const String& text) : panel (p), index (i), target (t)
     {
         name.setText (text, dontSendNotification);
         name.setFont (brand::ui (13.0f));
         name.setMinimumHorizontalScale (0.7f);
+        name.setInterceptsMouseClicks (false, false);
+        setTooltip ("Click to see this knob's values on the faders");
         addAndMakeVisible (name);
 
         range.setSliderStyle (Slider::TwoValueHorizontal);
@@ -107,6 +247,12 @@ struct SequencerPanel::TargetRow final : public Component
         remove.setTooltip ("Let go of this knob");
         remove.onClick = [this] { auto& p2 = panel; const int k = index; MessageManager::callAsync ([safe = Component::SafePointer<SequencerPanel> (&p2), k] { if (safe != nullptr) safe->engine.removeSeqTarget (safe->chosen, k); }); };
         addAndMakeVisible (remove);
+    }
+
+    void mouseDown (const MouseEvent&) override
+    {
+        panel.readIndex = index;
+        panel.showWhichIsRead();
     }
 
     void resized() override
@@ -175,6 +321,26 @@ StepSequencer* SequencerPanel::current()
     return l != nullptr && isPositiveAndBelow (chosen, (int) l->size()) ? (*l)[(size_t) chosen].get() : nullptr;
 }
 
+SeqTarget* SequencerPanel::readTarget()
+{
+    auto* q = current();
+    return q != nullptr && isPositiveAndBelow (readIndex, (int) q->targets.size()) ? q->targets[(size_t) readIndex].get() : nullptr;
+}
+
+SequencerPanel::Reading SequencerPanel::readingAt (int step)
+{
+    auto* q = current();
+    return q != nullptr && bars->readKnob() ? bars->readingOf (step, q->values[(size_t) step].load()) : Reading();
+}
+
+void SequencerPanel::showWhichIsRead()
+{
+    for (auto* row : rows)
+        row->name.setColour (Label::textColourId, rows.size() > 1 && row->index == readIndex ? neon : brand::colours::text);
+
+    bars->repaint();
+}
+
 void SequencerPanel::rebuild()
 {
     auto* list = engine.sequencers();
@@ -186,12 +352,14 @@ void SequencerPanel::rebuild()
     {
         auto* b = tabs.add (new TextButton (String (i + 1)));
         b->setColour (TextButton::buttonColourId, i == chosen ? neon.withAlpha (0.4f) : panelHi);
-        b->onClick = [this, i] { MessageManager::callAsync ([safe = Component::SafePointer<SequencerPanel> (this), i] { if (safe != nullptr) { safe->chosen = i; safe->rebuild(); } }); };
+        b->onClick = [this, i] { MessageManager::callAsync ([safe = Component::SafePointer<SequencerPanel> (this), i] { if (safe != nullptr) { safe->chosen = i; safe->readIndex = 0; safe->rebuild(); } }); };
         addAndMakeVisible (b);
     }
 
     rows.clear();
     auto* q = current();
+    if (engine.pendingPreset.load() != shownPreset) readIndex = 0;
+    readIndex = jlimit (0, jmax (0, q != nullptr ? (int) q->targets.size() - 1 : 0), readIndex);
 
     if (q != nullptr)
     {
@@ -214,6 +382,7 @@ void SequencerPanel::rebuild()
     shownPreset = engine.pendingPreset.load();
     shownCount = n;
     shownTargets = q != nullptr ? q->targets.size() : 0;
+    showWhichIsRead();
     resized();
     repaint();
 }

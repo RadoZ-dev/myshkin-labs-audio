@@ -405,6 +405,35 @@ int main()
         g.removeSeqTarget (0, 1); play (512); CHECK (near (in1->k->get(), 0.3f)); g.removeSlot (secOutput, 1); CHECK (q.targets.empty()); g.removeSequencer (0); CHECK (g.presets[0]->sequencers.size() == 2); play (512);
         std::cout << "sequencers: range, glide, directions, knobs put back, footswitches, saving, assigning checked\n";
     }
+    // ---- the values on the sequencer's faders, with the real Demons ----
+    {
+        const auto says = [] (const char* text, const char* unit, const char* value, const char* note) { const auto r = SequencerPanel::reading (text, unit); if (r.value != value || r.note != note) std::cout << "reading: " << text << " -> " << r.value << " | " << r.note << "\n"; return r.value == value && r.note == note; };
+        CHECK (says ("440 Hz", "", "440 Hz", "A4")); CHECK (says ("233", "Hz", "233 Hz", "A#3")); CHECK (says ("226 Hz", "", "226 Hz", "A3 +47")); CHECK (says ("1.05 kHz", "", "1.05 kHz", "C6"));
+        CHECK (says ("1,25 kHz", "", "1,25 kHz", "D#6")); CHECK (says ("1,250.0 Hz", "Hz", "1,250.0 Hz", "D#6")); CHECK (says ("1,250 Hz", "", "1,250 Hz", "D#6"));
+        CHECK (says ("220 Hz  A3", "", "220 Hz", "A3")); CHECK (says ("2.00 Hz", "", "2.00 Hz", "")); CHECK (says ("12.00 kHz", "", "12.00 kHz", ""));
+        CHECK (says ("-6.0", "dB", "-6.0 dB", "")); CHECK (says ("60 %", "%", "60 %", "")); CHECK (says ("Triangle", "", "Triangle", "")); CHECK (says ("", "Hz", "", ""));
+
+        Engine g; g.prepare (48000.0, 512); gE = &g; VST3PluginFormat fmt; OwnedArray<PluginDescription> found; fmt.findAllTypesForFile (found, DEMONS_VST3); CHECK (found.size() == 1); String err;
+        auto s = std::make_unique<Slot>(); s->plugin = fmt.createInstanceFromDescription (*found[0], 48000.0, 512, err); CHECK (s->plugin != nullptr); s->uid = 7100; s->prepare (48000.0, 512);
+        auto& ps = s->plugin->getParameters(); int freq = -1, wave = -1; for (int i = 0; i < ps.size(); ++i) { if (ps[i]->getName (40) == "Frequency") freq = i; if (ps[i]->getName (40) == "Wave") wave = i; } CHECK (freq >= 0 && wave >= 0);
+        g.outputChain.slots.push_back (std::move (s)); g.addSequencer(); auto& q = *g.presets[0]->sequencers[0]; CHECK (g.addSeqTarget (0, secOutput, 7100, freq)); CHECK (g.addSeqTarget (0, secOutput, 7100, wave));
+
+        SharedResourcePointer<brand::LookAndFeel> look; MainComponent ui (g); ui.setLookAndFeel (&look.get()); ui.setSize (1240, 760); ui.seqBtn.setToggleState (true, dontSendNotification); ui.seqBtn.onClick(); ui.timerCallback();
+        const int midi[] = { 45, 57, 60, 64, 69, 72, 76, 81 };
+        for (int i = 0; i < 32; ++i) q.values[(size_t) i] = i % 8 == 7 ? 0.5f : ps[freq]->getValueForText (String (440.0 * std::exp2 ((midi[i % 8] - 69) / 12.0), 3));
+        const auto shot = [&] (const char* name) { ui.timerCallback(); auto img = ui.createComponentSnapshot (ui.getLocalBounds(), true, 1.0f); const auto f = File::getSpecialLocation (File::tempDirectory).getChildFile (name); f.deleteFile(); FileOutputStream os (f); PNGImageFormat().writeImageToStream (img, os); };
+        AudioBuffer<float> b (2, 512); MidiBuffer m; const auto play = [&] { b.clear(); g.process (b, 1, 2, m, nullptr); }; play();
+        q.steps = 8; shot ("guitarack-seq-8.png"); q.steps = 16; shot ("guitarack-seq-16.png"); q.steps = 32; shot ("guitarack-seq-32.png");
+
+        // what a fader says is what the plugin gets, over a range and upside down too; the other knob on request
+        const auto fader = [&] (int i) { return ui.seqPanel.readingAt (i); }; std::cout << "fader: " << fader (4).value << " " << fader (4).note << "\n"; CHECK (fader (4).note == "A4" && fader (4).value == "440 Hz");
+        q.targets[0]->lo = 0.8f; q.targets[0]->hi = 0.2f; q.steps = 1; q.restart = true; for (int i = 0; i < 4; ++i) play();
+        const auto now = SequencerPanel::reading (ps[freq]->getText (0.8f - 0.6f * q.values[0].load(), 32), {}); CHECK (fader (0).value == now.value && std::abs (ps[freq]->getValue() - (0.8f - 0.6f * q.values[0].load())) < 1.0e-3f);
+        ui.seqPanel.readIndex = 1; q.steps = 8; q.values[0] = 0.0f; q.values[1] = 1.0f; CHECK (fader (0).value == "Sine" && fader (1).value == "Square"); ui.seqPanel.showWhichIsRead(); shot ("guitarack-seq-wave.png");
+        g.removeSeqTarget (0, 1); ui.timerCallback(); CHECK (ui.seqPanel.readIndex == 0 && ui.seqPanel.readTarget() == q.targets[0].get());
+        g.removeSlot (secOutput, 0); CHECK (fader (0).value.isEmpty()); shot ("guitarack-seq-none.png"); ui.setLookAndFeel (nullptr);
+        std::cout << "sequencer faders: values, notes, ranges, choosing the knob checked\n";
+    }
     // ---- FX loops: effects for one plugin's sound only ----
     {
         Engine g; g.prepare (48000.0, 64); gE = &g; auto& c = g.outputChain;

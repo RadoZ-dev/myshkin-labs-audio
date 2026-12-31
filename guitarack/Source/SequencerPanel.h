@@ -16,11 +16,18 @@ public:
     void paint (Graphics&) override;
     void resized() override;
 
+    // What a fader shows: the plugin's own text for the value and, for a frequency, the nearest note.
+    struct Reading { String value, note; };
+    static Reading reading (const String& pluginText, const String& unit);
+    Reading readingAt (int step);           // empty when the sequencer has no knob
+
 private:
     struct Bars;
     struct TargetRow;
     StepSequencer* current();
+    SeqTarget* readTarget();    // the knob whose values are on the faders
     void rebuild();
+    void showWhichIsRead();
     void showAssignMenu();
     void showShapeMenu();
     void beginTouch();
@@ -29,7 +36,7 @@ private:
 
     Engine& engine;
     std::function<void (const String&)> setStatus;
-    int chosen = 0, shownPreset = -1, shownCount = -1;
+    int chosen = 0, readIndex = 0, shownPreset = -1, shownCount = -1;
     size_t shownTargets = 0;
     uint32 lastChange = 0xffffffff;
 

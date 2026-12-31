@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.22)
-project(GuitaRack VERSION 0.9.0 LANGUAGES C CXX)
+project(GuitaRack VERSION 0.10.0 LANGUAGES C CXX)
 
 # Shared JUCE + Myshkin Labs branding setup (also works when this folder is built on its own)
 include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/MyshkinDependencies.cmake)
 
 # One codebase, two products: the VST3 plugin (for Ableton) and the standalone app.
 juce_add_plugin(GuitaRack
-    VERSION 0.9.0
+    VERSION 0.10.0
     PRODUCT_NAME "GuitaRack"
     COMPANY_NAME "Myshkin Labs"
     COMPANY_WEBSITE "https://www.myshkinlabs.dev"
